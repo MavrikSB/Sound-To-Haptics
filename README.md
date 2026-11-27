@@ -16,7 +16,7 @@
 ![Android](https://img.shields.io/badge/Platform-Android-green)
 ![Min SDK](https://img.shields.io/badge/Android%20SDK-28%2B-blue)
 
-Sound-To-Haptics is an Android application that converts MP3 audio into immersive haptic feedback by generating Android-compatible haptic audio files.
+Sound-To-Haptics is an Android application that converts any audio into format immersive haptic feedback by generating Android-compatible haptic audio files.
 
 # Disclaimer 
 
