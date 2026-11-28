@@ -74,65 +74,6 @@ import com.sound.to.haptics.ui.theme.Spacing
 import com.sound.to.haptics.ui.LocalAmbientInteraction
 
 @Composable
-fun PressableCard(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    shape: Shape = MaterialTheme.shapes.extraLarge,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    contentColor: Color = MaterialTheme.colorScheme.onSurface,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val haptics = LocalHapticFeedback.current
-    val ambientInteraction = LocalAmbientInteraction.current
-    val musicPlaying by PlaybackActivity.isPlaying.collectAsState()
-    val settings by AppSettings.state.collectAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (settings.reduceMotion) 1f else if (pressed) 0.975f else 1f,
-        animationSpec = if (settings.reduceMotion) tween(1) else PressSpring,
-        label = "PressableCardScale",
-    )
-    val elevation by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (pressed) 0.dp else 4.dp,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
-        ),
-        label = "PressableCardElevation",
-    )
-
-    val settleShape = (shape as? RoundedCornerShape)?.topStart == CornerSize(28.dp)
-    val cornerRadius by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (pressed) 22.dp else 28.dp,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium,
-        ),
-        label = "PressableCardRadius",
-    )
-    Surface(
-        onClick = {
-
-            if (!musicPlaying) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            ambientInteraction()
-            onClick()
-        },
-        modifier = modifier.scale(scale),
-        shape = if (settleShape) RoundedCornerShape(cornerRadius) else shape,
-        color = containerColor,
-        contentColor = contentColor,
-        tonalElevation = elevation,
-        interactionSource = interaction,
-    ) {
-
-        Column(modifier = Modifier.fillMaxWidth()) {
-            content()
-        }
-    }
-}
-
-@Composable
 fun AnimatedIcon(
     icon: ImageVector,
     contentDescription: String?,
@@ -217,45 +158,6 @@ fun RollingNumber(
 }
 
 @Composable
-fun StatusPill(
-    text: String,
-    color: Color,
-    modifier: Modifier = Modifier,
-    active: Boolean = false,
-) {
-    val transition = rememberInfiniteTransition(label = "StatusPill")
-    val pulse by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.45f,
-        animationSpec = infiniteRepeatable(
-            tween(700, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "StatusPulse",
-    )
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(50),
-        color = color.copy(alpha = 0.14f),
-        contentColor = color,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = Spacing.Md, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(color.copy(alpha = if (active) pulse else 0.55f)),
-            )
-            Spacer(Modifier.width(7.dp))
-            Text(text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
-@Composable
 fun SectionHeader(
     icon: ImageVector,
     title: String,
@@ -264,14 +166,11 @@ fun SectionHeader(
 ) {
     val cs = MaterialTheme.colorScheme
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Surface(
-            shape = CircleShape,
-            color = cs.primaryContainer,
-            contentColor = cs.onPrimaryContainer,
+        Box(
+            Modifier.size(36.dp).clip(CircleShape).background(com.sound.to.haptics.ui.theme.GlassAccentRed.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-            }
+            Icon(icon, contentDescription = null, tint = com.sound.to.haptics.ui.theme.GlassAccentRed, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.width(Spacing.Md))
         androidx.compose.foundation.layout.Column {

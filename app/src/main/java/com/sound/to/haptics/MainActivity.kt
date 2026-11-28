@@ -14,6 +14,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.sound.to.haptics.BuildConfig
 import com.sound.to.haptics.debug.DebugFlags
@@ -24,12 +25,22 @@ import com.sound.to.haptics.ui.RootScreen
 import com.sound.to.haptics.ui.theme.HapticStudioTheme
 
 class MainActivity : ComponentActivity() {
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) com.sound.to.haptics.haptics.HapticGuard.onAppRefocused(com.sound.to.haptics.settings.PlaybackActivity.isPlaying.value)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-
         installSplashScreen()
         super.onCreate(savedInstanceState)
         AppSettings.init(applicationContext)
+        val appContext = applicationContext
+        coil.Coil.setImageLoader {
+            coil.ImageLoader.Builder(appContext)
+                .respectCacheHeaders(false)
+                .build()
+        }
+        com.sound.to.haptics.haptics.stems.StemModel.refresh(applicationContext)
 
         if (BuildConfig.FLAVOR == "withBitChord" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             androidx.core.content.ContextCompat.checkSelfPermission(
@@ -41,8 +52,10 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         setContent {
-
             val flags by DebugFlags.featureFlags.collectAsState()
+            val playingNow by com.sound.to.haptics.settings.PlaybackActivity.isPlaying.collectAsState()
+            val rootView = androidx.compose.ui.platform.LocalView.current
+            androidx.compose.runtime.SideEffect { rootView.isHapticFeedbackEnabled = !playingNow }
             val userSettings by AppSettings.state.collectAsState()
             val systemDark = isSystemInDarkTheme()
             val userDark = when (userSettings.themeMode) {
@@ -52,9 +65,8 @@ class MainActivity : ComponentActivity() {
             }
             HapticStudioTheme(
                 darkTheme = if (flags.forceDarkTonalElevation) true else userDark,
-                dynamicColor = userSettings.dynamicColor && flags.monetEngine && !flags.fallbackTheme,
+                themeStyle = userSettings.themeStyle,
             ) {
-
                 val isPlaying by PlaybackActivity.isPlaying.collectAsState()
                 LaunchedEffect(userSettings.keepScreenOnWhilePlaying, isPlaying) {
                     val shouldKeepOn = userSettings.keepScreenOnWhilePlaying && isPlaying
@@ -64,11 +76,15 @@ class MainActivity : ComponentActivity() {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     }
                 }
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
+                androidx.compose.foundation.layout.Box(
+                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                 ) {
-                    RootScreen()
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+                    ) {
+                        RootScreen()
+                        com.sound.to.haptics.update.UpdatePrompt()
+                    }
                 }
             }
         }

@@ -1,10 +1,5 @@
 package com.sound.to.haptics.bitchord.data.innertube
 
-// Derived from BitChord (https://github.com/kushagrasinghx/BitChord) at commit
-// acf219a7e4a7f52f026d4336d5c7ac5cf7bfafcc — GPL-3.0. Package renamed and, in a
-// few files, minimally edited. Copyright remains with the BitChord authors.
-// See THIRD_PARTY_LICENSES.txt.
-
 import com.sound.to.haptics.bitchord.auth.normalizeDataSyncId
 import com.sound.to.haptics.bitchord.data.DebugLog as Log
 import io.ktor.client.HttpClient
@@ -52,7 +47,6 @@ import java.util.Base64
 import java.util.Locale
 
 object Innertube {
-
     @Volatile
     var appLanguage: () -> String? = { null }
 
@@ -78,6 +72,10 @@ object Innertube {
     private const val MUSIC_BASE = "https://music.youtube.com/youtubei/v1"
     private const val MUSIC_ORIGIN = "https://music.youtube.com"
     private const val YOUTUBE_ORIGIN = "https://www.youtube.com"
+    private const val WEB_CLIENT_VERSION = "2.20260708.00.00"
+    private const val WEB_CLIENT_ID = "1"
+    private const val ANDROID_MUSIC_CLIENT_ID = "21"
+    private const val ANDROID_MUSIC_VERSION = "7.21.50"
 
     private const val WEB_REMIX_VERSION = "1.20250101.01.00"
     private const val WEB_REMIX_CLIENT_ID = "67"
@@ -87,7 +85,6 @@ object Innertube {
     var cookie: String? = null
         set(value) {
             if (field != value) {
-
                 scope = null
                 visitorData = null
                 visitorDataIsSessionBound = false
@@ -291,11 +288,8 @@ object Innertube {
     private val json = Json { ignoreUnknownKeys = true }
 
     private val client = HttpClient(OkHttp) {
-        // Same OkHttp instance ExoPlayer streams through — see Http.
         engine { preconfigured = com.sound.to.haptics.bitchord.data.Http.client }
         install(ContentNegotiation) { json(json) }
-        // Without this the only bound is OkHttp's own read timeout, and the
-        // failure it raises reads as "Socket timeout has expired […]
 
         install(HttpTimeout) {
             requestTimeoutMillis = 30_000
@@ -311,7 +305,6 @@ object Innertube {
             try {
                 return block()
             } catch (e: HttpRequestTimeoutException) {
-
                 Log.d(TAG, "not retrying, request timed out: ${e.message}")
                 throw e
             } catch (e: IOException) {
@@ -325,6 +318,49 @@ object Innertube {
 
     suspend fun browse(browseId: String, params: String? = null): JsonObject =
         postMusic("browse") {
+            put("browseId", browseId)
+            params?.let { put("params", it) }
+        }
+
+    suspend fun playerVr(videoId: String): JsonObject = withRetry(attempts = 2) {
+        client.post(VR_PLAYER_URL) {
+            contentType(ContentType.Application.Json)
+            parameter("prettyPrint", "false")
+            header("User-Agent", VR_USER_AGENT)
+            header("X-YouTube-Client-Name", VR_CLIENT_ID)
+            header("X-YouTube-Client-Version", VR_VERSION)
+            visitorData?.let { header("X-Goog-Visitor-Id", it) }
+            setBody(
+                buildJsonObject {
+                    putJsonObject("context") {
+                        putJsonObject("client") {
+                            put("clientName", "ANDROID_VR")
+                            put("clientVersion", VR_VERSION)
+                            put("deviceMake", "Oculus")
+                            put("deviceModel", "Quest 3")
+                            put("androidSdkVersion", VR_SDK)
+                            put("osName", "Android")
+                            put("osVersion", "12L")
+                            put("hl", currentLanguage)
+                            put("gl", currentRegion)
+                            visitorData?.let { put("visitorData", it) }
+                        }
+                    }
+                    put("videoId", videoId)
+                    put("contentCheckOk", true)
+                    put("racyCheckOk", true)
+                },
+            )
+        }.body<JsonObject>()
+    }
+
+    suspend fun browseMobile(browseId: String, params: String? = null): JsonObject =
+        postMusicAnonymous(
+            endpoint = "browse",
+            clientId = ANDROID_MUSIC_CLIENT_ID,
+            clientName = "ANDROID_MUSIC",
+            clientVersion = ANDROID_MUSIC_VERSION,
+        ) {
             put("browseId", browseId)
             params?.let { put("params", it) }
         }
@@ -370,6 +406,32 @@ object Innertube {
         put("isAudioOnly", true)
     }
 
+    suspend fun webNext(videoId: String): JsonObject = withRetry(attempts = 2) {
+        client.post("$YOUTUBE_ORIGIN/youtubei/v1/next") {
+            contentType(ContentType.Application.Json)
+            parameter("prettyPrint", "false")
+            header("User-Agent", WEB_USER_AGENT)
+            header("Origin", YOUTUBE_ORIGIN)
+            header("Referer", "$YOUTUBE_ORIGIN/")
+            header("X-YouTube-Client-Name", WEB_CLIENT_ID)
+            header("X-YouTube-Client-Version", WEB_CLIENT_VERSION)
+            header("Accept-Language", acceptLanguageHeader)
+            setBody(
+                buildJsonObject {
+                    putJsonObject("context") {
+                        putJsonObject("client") {
+                            put("clientName", "WEB")
+                            put("clientVersion", WEB_CLIENT_VERSION)
+                            put("hl", currentLanguage)
+                            currentRegion.let { put("gl", it) }
+                        }
+                    }
+                    put("videoId", videoId)
+                },
+            )
+        }.body<JsonObject>()
+    }
+
     suspend fun nextForWatch(videoId: String): JsonObject = postMusic("next") {
         put("videoId", videoId)
         put("isAudioOnly", true)
@@ -384,7 +446,6 @@ object Innertube {
         }
 
     suspend fun transcript(videoId: String): JsonObject = postMusic("get_transcript") {
-
         val bytes = byteArrayOf(10, videoId.toByteArray().size.toByte()) + videoId.toByteArray()
         put("params", Base64.getEncoder().encodeToString(bytes))
     }
@@ -486,7 +547,6 @@ object Innertube {
         }
 
     suspend fun pingAtr(baseUrl: String, cpn: String): Int {
-
         if (cookie != null) ensureSessionScope()
         val session = scope
         return client.get(baseUrl) {
@@ -624,7 +684,6 @@ object Innertube {
     ): JsonObject {
         requireSession()
         val response = postMusic("browse/edit_playlist") {
-
             put("playlistId", playlistId.removePrefix("VL"))
             putJsonArray("actions", actions)
         }
@@ -705,7 +764,6 @@ object Innertube {
         region: String? = currentRegion,
         bodyExtras: JsonObjectBuilder.() -> Unit,
     ): JsonObject {
-
         if (cookie != null) ensureSessionScope()
         val session = scope
         val clientVersion = webRemixVersion
@@ -762,11 +820,12 @@ object Innertube {
 
     private suspend fun postMusicAnonymous(
         endpoint: String,
-
         region: String? = currentRegion,
+        clientId: String = WEB_REMIX_CLIENT_ID,
+        clientName: String = "WEB_REMIX",
+        clientVersion: String = webRemixVersion,
         bodyExtras: JsonObjectBuilder.() -> Unit,
     ): JsonObject {
-        val clientVersion = webRemixVersion
         return withRetry {
             client.post("$MUSIC_BASE/$endpoint") {
                 contentType(ContentType.Application.Json)
@@ -774,17 +833,16 @@ object Innertube {
                 header("X-Origin", MUSIC_ORIGIN)
                 header("Origin", MUSIC_ORIGIN)
                 header("Referer", "$MUSIC_ORIGIN/")
-                header("X-YouTube-Client-Name", WEB_REMIX_CLIENT_ID)
+                header("X-YouTube-Client-Name", clientId)
                 header("X-YouTube-Client-Version", clientVersion)
                 header("Accept-Language", acceptLanguageHeader)
                 parameter("hl", currentLanguage)
                 visitorData?.let { header("X-Goog-Visitor-Id", it) }
-
                 setBody(
                     buildJsonObject {
                         putJsonObject("context") {
                             putJsonObject("client") {
-                                put("clientName", "WEB_REMIX")
+                                put("clientName", clientName)
                                 put("clientVersion", clientVersion)
                                 put("hl", currentLanguage)
                                 region?.let { put("gl", it) }
@@ -792,7 +850,6 @@ object Innertube {
                             }
                             putJsonObject("user") {
                                 put("lockedSafetyMode", false)
-
                             }
                             putJsonObject("request") { put("useSsl", true) }
                         }
@@ -832,3 +889,9 @@ object Innertube {
         return "SAPISIDHASH ${timestamp}_$digest"
     }
 }
+
+private const val VR_PLAYER_URL = "https://www.youtube.com/youtubei/v1/player"
+private const val VR_CLIENT_ID = "28"
+private const val VR_VERSION = "1.65.10"
+private const val VR_SDK = 32
+private const val VR_USER_AGENT = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"

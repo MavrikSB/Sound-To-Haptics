@@ -1,4 +1,4 @@
-﻿package com.sound.to.haptics.bitchord.data.webdav
+package com.sound.to.haptics.bitchord.data.webdav
 
 object WebDavAuth {
     @Volatile var host: String? = null

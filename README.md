@@ -59,6 +59,35 @@ The Haptics Labs Kotlin Library plays the generated haptic track alongside the a
 </tr>
 </table>
 
+## Rust
+
+Sound-To-Haptics runs its heaviest number-crunching in a small native Rust library, while the interface, player and haptics engine stay in Kotlin.
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**What runs in Rust**
+
+* Transient mode's drum separation: the spectrogram FFTs and drum-track rebuild, spread across all CPU cores
+* Artwork blur behind the player
+
+</td>
+<td width="50%" valign="top">
+
+**How it fits in**
+
+* Source lives in [`rust/sth-native`](rust/sth-native)
+* Gradle compiles it with the Android NDK and packs it into the app on every build
+* Output is bit-for-bit identical to the Kotlin version, and the app falls back to Kotlin if the library can't load
+
+</td>
+</tr>
+</table>
+
+> [!TIP]
+> To build with Rust, install [Rust](https://rustup.rs) with the `aarch64-linux-android` target, plus Android NDK `27.2.12479018`. Without Rust the app still builds and uses the Kotlin code.
+
 ## Device Compatibility
 
 Sound-To-Haptics requires an Android device that supports Android's haptic playback framework.

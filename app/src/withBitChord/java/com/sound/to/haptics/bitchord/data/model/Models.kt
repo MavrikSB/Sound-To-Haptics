@@ -1,12 +1,6 @@
 package com.sound.to.haptics.bitchord.data.model
 
-// Derived from BitChord (https://github.com/kushagrasinghx/BitChord) at commit
-// acf219a7e4a7f52f026d4336d5c7ac5cf7bfafcc — GPL-3.0. Package renamed and, in a
-// few files, minimally edited. Copyright remains with the BitChord authors.
-// See THIRD_PARTY_LICENSES.txt.
-
 enum class QueueTier {
-
     USER_QUEUE,
 
     CONTEXT,
@@ -70,7 +64,6 @@ data class Song(
 
     val feedbackToken: String? = null,
 ) {
-
     val fromAutoplay: Boolean get() = queueTier == QueueTier.AUTOPLAY
 
     constructor(
@@ -140,7 +133,6 @@ fun playingRowMatcher(rows: List<Song>, current: Song?): (Song) -> Boolean {
     current ?: return { false }
     val sameId = rows.filter { it.videoId == current.videoId }
     if (sameId.isNotEmpty()) {
-
         val slot = current.setVideoId
         if (slot != null && sameId.any { it.setVideoId == slot }) {
             return { it.videoId == current.videoId && it.setVideoId == slot }
@@ -220,14 +212,12 @@ data class BrowseItem(
 )
 
 sealed interface SearchResult {
-
     data class TopTrack(val song: Song) : SearchResult
     data class Track(val song: Song) : SearchResult
     data class Browse(val item: BrowseItem) : SearchResult
 }
 
 enum class SearchFilter(val label: String, val params: String?) {
-
     ALL("All", null),
     SONGS("Songs", "EgWKAQIIAWoKEAkQChAFEAMQBA=="),
     VIDEOS("Videos", "EgWKAQIQAWoKEAkQChAFEAMQBA=="),
@@ -247,7 +237,6 @@ data class ShelfItem(
 )
 
 enum class ShelfLayout {
-
     CARDS,
 
     LIST,
@@ -270,7 +259,6 @@ data class AccountChannel(
 
     val activeOnWeb: Boolean,
 ) {
-
     val key: String get() = pageId ?: dataSyncId ?: name
 }
 

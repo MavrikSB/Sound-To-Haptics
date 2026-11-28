@@ -1,10 +1,5 @@
 package com.sound.to.haptics.bitchord.data
 
-// Derived from BitChord (https://github.com/kushagrasinghx/BitChord) at commit
-// acf219a7e4a7f52f026d4336d5c7ac5cf7bfafcc — GPL-3.0. Package renamed and, in a
-// few files, minimally edited. Copyright remains with the BitChord authors.
-// See THIRD_PARTY_LICENSES.txt.
-
 import com.sound.to.haptics.bitchord.data.DebugLog as Log
 import com.sound.to.haptics.bitchord.data.innertube.Innertube
 import com.sound.to.haptics.bitchord.data.innertube.InnertubeParser
@@ -44,7 +39,6 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 object YtMusicRepository {
-
     private const val TAG = "BitChord"
     private val moodGenreShelfCache = ConcurrentHashMap<String, List<HomeShelf>>()
 
@@ -396,7 +390,6 @@ object YtMusicRepository {
 
     suspend fun library(): Result<LibraryPage> = call("library") {
         coroutineScope {
-
             val liked = async { browseSongs(LIKED_MUSIC).getOrNull() }
             val added = async { runCatching { songsPaged(LIBRARY_SONGS) }.getOrDefault(emptyList()) }
             val shelves = LIBRARY_FEEDS
@@ -558,7 +551,6 @@ object YtMusicRepository {
 
         val show = InnertubeParser.podcastShow(response)
         while (true) {
-
             val shelf = InnertubeParser.parsePlaylistShelf(response)
             (shelf?.songs ?: InnertubeParser.collectSongsDeep(response, show)).forEach { out[it.videoId] = it }
             val token = shelf?.continuation ?: InnertubeParser.continuationToken(response)

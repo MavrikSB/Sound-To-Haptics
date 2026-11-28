@@ -103,11 +103,7 @@ data class HeapInfo(
 )
 
 data class DebugFeatureFlags(
-    val dynamicBackground: Boolean = true,
-    val monetEngine: Boolean = true,
-    val fallbackTheme: Boolean = false,
     val forceDarkTonalElevation: Boolean = false,
-    val bypassBootAnimation: Boolean = false,
     val simulateLowEndGpu: Boolean = false,
 )
 
@@ -119,7 +115,6 @@ enum class MotionSpeed(val label: String, val scale: Float) {
 }
 
 class DebugToolsViewModel(application: Application) : AndroidViewModel(application), SensorEventListener {
-
     data class MotionReading(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f) {
         val magnitude: Float get() = sqrt(x * x + y * y + z * z)
     }
@@ -591,49 +586,258 @@ class DebugToolsViewModel(application: Application) : AndroidViewModel(applicati
 
     fun clearBitChordHapticCache() = hapticCache.clearAll()
 
-    private var qualityTestRenderer: com.sound.to.haptics.haptics.TransientHapticRenderer? = null
-    private var qualityTestJob: Job? = null
+    private val _selfTest = MutableStateFlow<String?>(null)
+    val selfTest: StateFlow<String?> = _selfTest.asStateFlow()
+    private var selfTestJob: Job? = null
+    private var selfTestPlayer: android.media.MediaPlayer? = null
 
-    private val _qualityTestState = MutableStateFlow<QualityTestState>(QualityTestState.Idle)
-    val qualityTestState: StateFlow<QualityTestState> = _qualityTestState.asStateFlow()
-
-    sealed interface QualityTestState {
-        data object Idle : QualityTestState
-        data class Analyzing(val test: com.sound.to.haptics.haptics.TransientQualityTest) : QualityTestState
-        data class Playing(val test: com.sound.to.haptics.haptics.TransientQualityTest, val eventCount: Int) : QualityTestState
-        data class Failed(val test: com.sound.to.haptics.haptics.TransientQualityTest) : QualityTestState
+    fun runTransientSelfTest() {
+        if (selfTestJob?.isActive == true) return
+        val ctx = getApplication<Application>()
+        selfTestJob = viewModelScope.launch(Dispatchers.Default) {
+            val stems = com.sound.to.haptics.haptics.stems.StemModel
+            if (!stems.isReady(ctx)) { _selfTest.value = "AI model not installed (Settings > Haptics)."; return@launch }
+            val dir = java.io.File(ctx.cacheDir, "selftest").apply { deleteRecursively(); mkdirs() }
+            val src = java.io.File(dir, "demo.ogg")
+            ctx.assets.open("Exported.ogg").use { i -> src.outputStream().use { i.copyTo(it) } }
+            val report = StringBuilder()
+            try {
+                var t = android.os.SystemClock.elapsedRealtime()
+                _selfTest.value = "Decoding 30 s..."
+                val pcm = java.io.File(dir, "mix.pcm")
+                decodeFrontPair(src, pcm, seconds = 30)
+                val stemFiles = listOf(com.sound.to.haptics.haptics.stems.Stem.DRUMS, com.sound.to.haptics.haptics.stems.Stem.BASS).associateWith { java.io.File(dir, "${it.name.lowercase()}.pcm") }
+                val drums = stemFiles.getValue(com.sound.to.haptics.haptics.stems.Stem.DRUMS)
+                com.sound.to.haptics.haptics.stems.StemSeparator(
+                    com.sound.to.haptics.haptics.stems.Stem.entries.associateWith { stems.file(ctx, it) },
+                ).use { sep ->
+                    sep.separate(pcm, stemFiles) {
+                        _selfTest.value = "Separating stems... ${(it * 100).toInt()}%"
+                    }
+                }
+                val sepSecs = (android.os.SystemClock.elapsedRealtime() - t) / 1000
+                fun rms(f: java.io.File): Double {
+                    val bb = java.nio.ByteBuffer.wrap(f.readBytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    var sum = 0.0
+                    var n = 0
+                    while (bb.remaining() >= 2) { val v = bb.short / 32768.0; sum += v * v; n++ }
+                    return if (n == 0) 0.0 else kotlin.math.sqrt(sum / n)
+                }
+                val mixRms = rms(pcm)
+                val drumRms = rms(drums)
+                val bassRms = rms(stemFiles.getValue(com.sound.to.haptics.haptics.stems.Stem.BASS))
+                report.append(
+                    "A OK: separation ${sepSecs}s; stem rms mix %.3f, drums %.3f, bass %.3f | ".format(mixRms, drumRms, bassRms),
+                )
+                run {
+                    _selfTest.value = "Building the Transient analysis..."
+                    val settings = com.sound.to.haptics.settings.AppSettings.state.value
+                    val ok = com.sound.to.haptics.haptics.stems.TransientTrack.build(
+                        ctx, src, frontPairOnly = true, continuousOgg = src,
+                        mix = settings.transientMix, strength = settings.hapticStrength, limitSeconds = 30,
+                    ) {}
+                    val ogg = com.sound.to.haptics.haptics.stems.TransientTrack.oggFor(src)
+                    report.append("B ${if (ok) "OK" else "FAILED"}: drums + bass haptic track ${ogg.length() / 1024} KB (tap Play result)")
+                }
+            } catch (e: Throwable) {
+                android.util.Log.e("TransientSelfTest", "self-test failed", e)
+                report.append(" FAILED: ${e.javaClass.simpleName}: ${e.message}")
+            }
+            android.util.Log.i("TransientSelfTest", report.toString())
+            _selfTest.value = report.toString()
+        }
     }
 
-    fun runQualityTest(test: com.sound.to.haptics.haptics.TransientQualityTest) {
-        stopQualityTest()
-        _qualityTestState.value = QualityTestState.Analyzing(test)
-        qualityTestJob = viewModelScope.launch {
-            val analysis = withContext(Dispatchers.Default) {
-                com.sound.to.haptics.haptics.TransientQualitySignalGenerator.generate(getApplication(), test)
+    private fun decodeFrontPair(src: java.io.File, out: java.io.File, seconds: Int) {
+        val ex = android.media.MediaExtractor().apply { setDataSource(src.absolutePath) }
+        val track = (0 until ex.trackCount).first {
+            ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+        }
+        ex.selectTrack(track)
+        val fmt = ex.getTrackFormat(track)
+        val codec = android.media.MediaCodec.createDecoderByType(fmt.getString(android.media.MediaFormat.KEY_MIME)!!)
+        codec.configure(fmt, null, null, 0)
+        codec.start()
+        var channels = fmt.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT)
+        val limit = seconds * 44_100L
+        var written = 0L
+        val info = android.media.MediaCodec.BufferInfo()
+        var inputDone = false
+        out.outputStream().buffered().use { os ->
+            val frame = ByteArray(4)
+            while (written < limit) {
+                if (!inputDone) {
+                    val i = codec.dequeueInputBuffer(10_000)
+                    if (i >= 0) {
+                        val n = ex.readSampleData(codec.getInputBuffer(i)!!, 0)
+                        if (n < 0) {
+                            codec.queueInputBuffer(i, 0, 0, 0, android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            codec.queueInputBuffer(i, 0, n, ex.sampleTime, 0)
+                            ex.advance()
+                        }
+                    }
+                }
+                val o = codec.dequeueOutputBuffer(info, 10_000)
+                if (o == android.media.MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    channels = codec.outputFormat.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT)
+                }
+                if (o >= 0) {
+                    val buf = codec.getOutputBuffer(o)!!.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    buf.position(info.offset)
+                    buf.limit(info.offset + info.size)
+                    while (buf.remaining() >= channels * 2 && written < limit) {
+                        val l = buf.short
+                        val r = if (channels > 1) buf.short else l
+                        repeat(channels - minOf(channels, 2)) { buf.short }
+                        frame[0] = l.toByte(); frame[1] = (l.toInt() shr 8).toByte()
+                        frame[2] = r.toByte(); frame[3] = (r.toInt() shr 8).toByte()
+                        os.write(frame)
+                        written++
+                    }
+                    codec.releaseOutputBuffer(o, false)
+                    if (info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                }
             }
-            if (analysis == null || analysis.events.isEmpty()) {
-                _qualityTestState.value = QualityTestState.Failed(test)
-                return@launch
-            }
-            val renderer = com.sound.to.haptics.haptics.TransientHapticRenderer(getApplication()).also { qualityTestRenderer = it }
-            renderer.load(analysis)
+        }
+        codec.stop()
+        codec.release()
+        ex.release()
+    }
 
-            val startedAt = android.os.SystemClock.elapsedRealtime()
-            renderer.start { (android.os.SystemClock.elapsedRealtime() - startedAt).toInt() }
-            _qualityTestState.value = QualityTestState.Playing(test, analysis.events.size)
-            delay(analysis.durationMs + 500L)
-            if (_qualityTestState.value == QualityTestState.Playing(test, analysis.events.size)) {
-                stopQualityTest()
+    private fun hapticPlayer(file: java.io.File): android.media.MediaPlayer = android.media.MediaPlayer().apply {
+        setAudioAttributes(
+            android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                .apply { if (android.os.Build.VERSION.SDK_INT >= 29) setHapticChannelsMuted(false) }
+                .build(),
+        )
+        setDataSource(file.absolutePath)
+        prepare()
+    }
+
+    fun playTransientSelfTest() {
+        val ctx = getApplication<Application>()
+        val ogg = com.sound.to.haptics.haptics.stems.TransientTrack.oggFor(java.io.File(ctx.cacheDir, "selftest/demo.ogg"))
+        if (!ogg.exists()) return
+        selfTestPlayer?.release()
+        val player = runCatching { hapticPlayer(ogg) }.getOrNull() ?: return
+        selfTestPlayer = player
+        player.setOnCompletionListener { it.release(); selfTestPlayer = null }
+        player.start()
+    }
+
+    private val _motorCheck = MutableStateFlow<String?>(null)
+    val motorCheck: StateFlow<String?> = _motorCheck.asStateFlow()
+    private var motorCheckPlayer: android.media.MediaPlayer? = null
+
+    fun playMotorCheck() {
+        stopMotorCheck()
+        val ctx = getApplication<Application>()
+        val transient = com.sound.to.haptics.haptics.stems.TransientTrack.oggFor(java.io.File(ctx.filesDir, "demo/Every End.ogg"))
+        if (!transient.exists()) {
+            _motorCheck.value = "Play the demo track in Transient first (Offline tab), then come back."
+            return
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            _motorCheck.value = "Removing the music..."
+            val out = java.io.File(ctx.cacheDir, "motorcheck.ogg")
+            val ok = com.sound.to.haptics.haptics.stems.TransientTrack.runFfmpeg(
+                "-y -i \"${transient.absolutePath}\" -af \"${com.sound.to.haptics.haptics.HapticLayout.HAPTIC_ONLY}\" -ar 44100 " +
+                    "-c:a libvorbis -q:a 8 ${com.sound.to.haptics.haptics.HapticLayout.TAG_ARGS} \"${out.absolutePath}\"",
+            )
+            if (!ok) { _motorCheck.value = "Couldn't make the haptics-only file."; return@launch }
+            withContext(Dispatchers.Main) {
+                val player = runCatching { hapticPlayer(out) }.getOrNull()
+                    ?: run { _motorCheck.value = "Couldn't play the haptics-only file."; return@withContext }
+                motorCheckPlayer = player
+                player.setOnCompletionListener { stopMotorCheck() }
+                player.start()
+                _motorCheck.value = "Playing haptics only, no music. Phone to your ear: only drums and bass should come from the motor."
             }
         }
     }
 
-    fun stopQualityTest() {
-        qualityTestJob?.cancel()
-        qualityTestJob = null
-        qualityTestRenderer?.release()
-        qualityTestRenderer = null
-        _qualityTestState.value = QualityTestState.Idle
+    fun stopMotorCheck() {
+        motorCheckPlayer?.let { runCatching { it.release() } }
+        motorCheckPlayer = null
+        if (_motorCheck.value?.startsWith("Playing") == true) _motorCheck.value = null
+    }
+
+    data class StemLabState(
+        val busy: Boolean = false,
+        val progress: Float = 0f,
+        val status: String? = null,
+        val stems: List<com.sound.to.haptics.haptics.stems.Stem> = emptyList(),
+        val playing: com.sound.to.haptics.haptics.stems.Stem? = null,
+        val selected: com.sound.to.haptics.haptics.stems.Stem = com.sound.to.haptics.haptics.stems.Stem.DRUMS,
+    )
+
+    private val _stemLab = MutableStateFlow(StemLabState())
+    val stemLab: StateFlow<StemLabState> = _stemLab.asStateFlow()
+    private var stemLabJob: Job? = null
+    private var stemLabResult: StemLab.Result? = null
+    private var stemLabPlayer: android.media.MediaPlayer? = null
+
+    fun splitStems(uri: android.net.Uri) {
+        stopStem()
+        stemLabJob?.cancel()
+        stemLabResult = null
+        val ctx = getApplication<Application>()
+        stemLabJob = viewModelScope.launch(Dispatchers.Default) {
+            _stemLab.value = StemLabState(busy = true, status = "Copying...")
+            val dir = java.io.File(ctx.cacheDir, "stemlab").apply { deleteRecursively(); mkdirs() }
+            val result = try {
+                val src = java.io.File(dir, "source")
+                ctx.contentResolver.openInputStream(uri)?.use { i -> src.outputStream().use { i.copyTo(it) } }
+                    ?: error("couldn't open the file")
+                StemLab.split(ctx, src, dir, com.sound.to.haptics.settings.AppSettings.state.value.hapticStrength) { status, progress ->
+                    _stemLab.value = _stemLab.value.copy(status = status, progress = progress)
+                }.also { src.delete() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                android.util.Log.w("StemLab", "split failed", e)
+                _stemLab.value = StemLabState(status = "Failed: ${e.message ?: e.javaClass.simpleName}")
+                return@launch
+            }
+            stemLabResult = result
+            _stemLab.value = if (result == null) {
+                _stemLab.value.copy(busy = false)
+            } else {
+                StemLabState(status = result.summary, stems = result.oggs.keys.toList(), progress = 1f)
+            }
+        }
+    }
+
+    fun toggleStem(stem: com.sound.to.haptics.haptics.stems.Stem) {
+        val wasPlaying = _stemLab.value.playing
+        stopStem()
+        if (wasPlaying == stem) return
+        val result = stemLabResult ?: return
+        val ogg = result.oggs[stem] ?: return
+        val player = try {
+            hapticPlayer(ogg)
+        } catch (e: Exception) {
+            _stemLab.value = _stemLab.value.copy(status = "Couldn't play ${stem.name.lowercase()}: ${e.message}")
+            return
+        }
+        stemLabPlayer = player
+        player.setOnCompletionListener { stopStem() }
+        player.start()
+        _stemLab.value = _stemLab.value.copy(playing = stem, selected = stem)
+    }
+
+    fun stemGraph(stem: com.sound.to.haptics.haptics.stems.Stem): FloatArray? = stemLabResult?.peaks?.get(stem)
+
+    fun stemPositionMs(): Long = runCatching { stemLabPlayer?.currentPosition?.toLong() }.getOrNull() ?: 0L
+
+    fun stopStem() {
+        stemLabPlayer?.let { runCatching { it.release() } }
+        stemLabPlayer = null
+        _stemLab.value = _stemLab.value.copy(playing = null)
     }
 
     fun buildDebugReport(): String {
@@ -667,8 +871,11 @@ class DebugToolsViewModel(application: Application) : AndroidViewModel(applicati
         stopSoundMeter()
         stopAmplitudeSweep()
         stopHapticSequencer()
-        stopQualityTest()
         eightDPlayer.stop()
+        stemLabJob?.cancel()
+        stopStem()
+        stopMotorCheck()
+        selfTestPlayer?.release()
     }
 
     companion object {

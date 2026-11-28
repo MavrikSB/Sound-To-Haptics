@@ -23,10 +23,17 @@ data class HapticSong(
     val layerFile: File get() = File(file.parentFile, "${file.nameWithoutExtension}.layers")
 
     val transientFile: File get() = File(file.parentFile, "${file.nameWithoutExtension}.transient")
+    val coverFile: File get() = File(file.parentFile, "${file.nameWithoutExtension}$COVER_SUFFIX")
 }
+
+const val COVER_SUFFIX = ".cover.jpg"
+
+fun coverFor(context: Context, title: String): File? =
+    File(File(context.applicationContext.filesDir, "haptic_library"), "$title$COVER_SUFFIX").takeIf { it.length() > 0L }
 
 class HapticLibrary(context: Context) {
     companion object {
+        private val COMPANION_SUFFIXES = listOf(".transient.ogg", ".transient2.ogg", ".transient3.ogg", ".transient4.ogg", ".stems.ogg", ".stereo.ogg", ".part.ogg")
         private const val DIRECTORY = "haptic_library"
         private const val META_EXTENSION = ".properties"
         private const val OGG_EXTENSION = ".ogg"
@@ -35,7 +42,6 @@ class HapticLibrary(context: Context) {
     private val directory = File(context.applicationContext.filesDir, DIRECTORY).apply { mkdirs() }
 
     init {
-
         migrateLegacyFiles(context.applicationContext.filesDir)
     }
 
@@ -43,6 +49,7 @@ class HapticLibrary(context: Context) {
     fun scan(): List<HapticSong> = directory.listFiles()
         ?.asSequence()
         ?.filter { it.isFile && it.extension.equals("ogg", ignoreCase = true) && it.length() > 0L }
+        ?.filterNot { f -> COMPANION_SUFFIXES.any { f.name.endsWith(it, ignoreCase = true) } }
         ?.mapNotNull { file -> readSong(file) }
         ?.sortedWith(
             compareByDescending<HapticSong> { maxOf(it.lastPlayedAt, it.createdAt) }
@@ -113,12 +120,13 @@ class HapticLibrary(context: Context) {
         song.onsetFile.delete()
         song.layerFile.delete()
         song.transientFile.delete()
+        song.coverFile.delete()
+        com.sound.to.haptics.haptics.stems.TransientTrack.delete(song.file)
         return deletedAudio
     }
 
     @Synchronized
     fun clear(): Int {
-
         val count = directory.listFiles()?.count {
             it.isFile && it.extension.equals(OGG_EXTENSION.removePrefix("."), ignoreCase = true)
         } ?: 0

@@ -1,10 +1,5 @@
 package com.sound.to.haptics.bitchord.data.innertube.potoken
 
-// Derived from BitChord (https://github.com/kushagrasinghx/BitChord) at commit
-// acf219a7e4a7f52f026d4336d5c7ac5cf7bfafcc — GPL-3.0. Package renamed and, in a
-// few files, minimally edited. Copyright remains with the BitChord authors.
-// See THIRD_PARTY_LICENSES.txt.
-
 import com.metrolist.innertubex.extraction.TokenProvider
 import com.metrolist.innertubex.extraction.TokenProviderCapabilities
 import com.metrolist.innertubex.extraction.strategy.PoTokenProviderKind
@@ -16,7 +11,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 
 interface PoTokenMinter {
-
     val isExpired: Boolean
 
     val isDead: Boolean

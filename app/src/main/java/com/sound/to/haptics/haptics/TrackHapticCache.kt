@@ -21,7 +21,6 @@ class TrackHapticCache(context: Context) {
             ?.filter {
                 it.name.endsWith(".tmp", ignoreCase = true) ||
                     it.name.endsWith(".encoding.tmp.ogg", ignoreCase = true) ||
-
                     it.name.endsWith(".stereo.ogg", ignoreCase = true)
             }
             ?.forEach { it.delete() }

@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 object DebugFlags {
-
     private val _featureFlags = MutableStateFlow(DebugFeatureFlags())
     val featureFlags: StateFlow<DebugFeatureFlags> = _featureFlags.asStateFlow()
 

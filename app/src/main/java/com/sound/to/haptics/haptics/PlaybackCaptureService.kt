@@ -50,13 +50,13 @@ class PlaybackCaptureService : Service() {
                         channelId,
                         "Haptic capture",
                         NotificationManager.IMPORTANCE_LOW,
-                    ).apply { description = "Shows while Sound To Haptics learns a Spotify track." },
+                    ).apply { description = "Shows while Sound To Haptics learns a track." },
                 )
             }
         }
         return NotificationCompat.Builder(this, channelId)
             .setContentTitle("Learning this track's haptics")
-            .setContentText("Capturing Spotify playback to build a synchronized profile.")
+            .setContentText("Capturing playback to build a synchronized profile.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)

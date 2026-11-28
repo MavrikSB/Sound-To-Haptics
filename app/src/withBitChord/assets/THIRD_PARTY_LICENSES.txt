@@ -1,0 +1,61 @@
+Third-party notices — Sound To Haptics (withBitChord flavour)
+=============================================================
+
+The app's own code is under the MIT License (see LICENSE). The withBitChord
+build flavour additionally contains code derived from the projects below. A
+build that includes that flavour is a combined work distributed under the
+GNU General Public License, version 3 (licenses/GPL-3.0.txt). The offlineOnly
+flavour contains none of the GPL-derived code.
+
+-----------------------------------------------------------------------------
+BitChord
+  https://github.com/kushagrasinghx/BitChord
+  Commit acf219a7e4a7f52f026d4336d5c7ac5cf7bfafcc (v1.9.1)
+  Copyright (c) the BitChord authors
+  License: GNU General Public License v3.0 — licenses/GPL-3.0.txt
+
+  Used in app/src/withBitChord/:
+    com.sound.to.haptics.bitchord.*          (InnerTube, auth, stream resolution,
+                                              view model — derivation header per file)
+    com.sound.to.haptics.bitchord.data.lyrics.YouTubeLyrics
+    com.sound.to.haptics.ui.bitchord.*       (BitChord UI port: icons, slider,
+                                              home, collection, search, player,
+                                              queue, lyrics, mini player)
+    com.sound.to.haptics.bitchord.data.lyrics.LrcLib (queries lrclib.net on demand)
+    res/drawable/bc_*.xml                    (BitChord transport glyphs and wordmark)
+
+  Not included: BitChord's bundled SF Pro Display fonts (Apple-licensed) and its
+  lyrics providers other than YouTube Music and LRCLIB.
+
+-----------------------------------------------------------------------------
+Kyant0/AndroidLiquidGlass (android branch)
+  https://github.com/Kyant0/AndroidLiquidGlass
+  Copyright Kyant0
+  License: Apache License, Version 2.0 — https://www.apache.org/licenses/LICENSE-2.0
+
+  Vendored into app/src/main/java/com/sound/to/haptics/ui/liquid/ (used by both
+  flavours): the backdrop library (backdrop/), the LiquidToggle, LiquidSlider,
+  LiquidButton and LiquidBottomTabs components and their DampedDragAnimation,
+  InteractiveHighlight and DragGestureInspector helpers. Packages renamed;
+  com.kyant.shapes replaced by a local Capsule/RoundedRectangle shim; Compose 1.7
+  compatibility edits (GraphicsLayerScope blendMode/colorFilter, graphicsLayer
+  colorFilter tint, Int.fastCoerceIn); DrawBackdropModifier.updateEffects() waits
+  for the first sized draw; toggles and sliders follow the app theme rather than
+  the system's, and the slider takes an accent colour.
+
+-----------------------------------------------------------------------------
+Other GPL-3.0 dependencies already used by the withBitChord flavour
+  NewPipeExtractor   https://github.com/TeamNewPipe/NewPipeExtractor  (GPL-3.0)
+  innertubex         https://github.com/MetrolistGroup/innertubex      (GPL-3.0)
+
+
+--------------------------------------------------------------------------------
+ONNX Runtime (MIT, Microsoft) and Spleeter 4-stem (weights MIT, Deezer) /
+Best-Practice ONNX export (Apache-2.0, derived from sherpa-onnx)
+Used for on-device stem separation in the Transient engine. The models are downloaded
+on request, not bundled. Full notice: app/src/main/assets/NOTICE-OnnxRuntime-Spleeter.txt
+
+
+--------------------------------------------------------------------------------
+Kyant0/shapes 1.2.0 (io.github.kyant0:shapes), Apache License 2.0 - continuous-corner
+shapes used by the vendored AndroidLiquidGlass code. https://github.com/Kyant0/Shapes

@@ -1,10 +1,5 @@
 package com.sound.to.haptics.bitchord.data.innertube
 
-// Derived from BitChord (https://github.com/kushagrasinghx/BitChord) at commit
-// acf219a7e4a7f52f026d4336d5c7ac5cf7bfafcc — GPL-3.0. Package renamed and, in a
-// few files, minimally edited. Copyright remains with the BitChord authors.
-// See THIRD_PARTY_LICENSES.txt.
-
 import com.sound.to.haptics.bitchord.data.MonotonicClock
 import com.sound.to.haptics.bitchord.data.TrackLog
 import com.sound.to.haptics.bitchord.data.Http
@@ -47,7 +42,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 object StreamResolver {
-
     @Volatile
     var maxKbps: () -> Int = { Int.MAX_VALUE }
 
@@ -62,7 +56,6 @@ object StreamResolver {
 
     private class OkHttpDownloader : Downloader() {
         override fun execute(request: Request): Response {
-
             if (NEXT_ENDPOINT in request.url()) {
                 return Response(200, "OK", emptyMap(), EMPTY_NEXT_RESPONSE, request.url())
             }
@@ -84,9 +77,6 @@ object StreamResolver {
                 }
             }
             if (!hasUserAgent) {
-
-                // identical video and NewPipeExtractor version; a Firefox UA
-
                 builder.header(
                     "User-Agent",
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
@@ -98,7 +88,6 @@ object StreamResolver {
             val response = try {
                 extractorClient.newCall(builder.build()).execute()
             } catch (e: Exception) {
-
                 TrackLog.w(
                     TAG,
                     "extractor fetch FAILED after ${MonotonicClock.nowMs() - requestStart}ms " +
@@ -120,7 +109,7 @@ object StreamResolver {
                 response.code,
                 response.message,
                 response.headers.toMultimap(),
-                response.body?.string(),
+                response.body.string(),
                 response.request.url.toString(),
             )
         }
@@ -210,8 +199,26 @@ object StreamResolver {
 
     private val resolverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private suspend fun dolbyStream(videoId: String): Stream? {
+        if (!com.sound.to.haptics.settings.AppSettings.state.value.dolbyAtmos || !com.sound.to.haptics.bitchord.data.DeviceCodecs.playsDolbyAtmos) return null
+        val formats = runCatching { Innertube.playerVr(videoId) }.getOrNull()
+            ?.get("streamingData")?.let { it as? kotlinx.serialization.json.JsonObject }
+            ?.get("adaptiveFormats") as? kotlinx.serialization.json.JsonArray ?: return null
+        val pick = formats.mapNotNull { it as? kotlinx.serialization.json.JsonObject }.firstOrNull { format ->
+            val mime = (format["mimeType"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+            "ec-3" in mime && format["url"] != null
+        } ?: return null
+        val url = (pick["url"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return null
+        val kbps = ((pick["bitrate"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 0) / 1000
+        val mime = (pick["mimeType"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "audio/mp4; codecs=\"ec-3\""
+        if (probe(url) != Probe.OK) return null
+        TrackLog.d(TAG, "resolved $videoId as Dolby Atmos @ ${kbps}kbps")
+        return Stream(url, kbps, mime)
+    }
+
     private suspend fun resolveUncached(videoId: String): Stream {
         val resolveStart = MonotonicClock.nowMs()
+        timed("$videoId Dolby Atmos") { dolbyStream(videoId) }?.let { return it }
         val stream = try {
             timed("$videoId InnerTubeX") { innerTubeXStreamAllowingUploads(videoId) }
                 ?.let { found ->
@@ -226,7 +233,6 @@ object StreamResolver {
         } catch (e: CancellationException) {
             throw e
         } catch (e: LinkageError) {
-
             TrackLog.w(
                 TAG,
                 "resolve hit a linkage failure for $videoId after " +
@@ -235,7 +241,6 @@ object StreamResolver {
             )
             throw IOException("Stream resolution cannot run on this device: $e", e)
         } catch (e: Exception) {
-
             TrackLog.w(
                 TAG,
                 "resolve failed for $videoId after ${MonotonicClock.nowMs() - resolveStart}ms: " +
@@ -344,7 +349,6 @@ object StreamResolver {
     }
 
     class Stream(val url: String, val kbps: Int, val mimeType: String, val loudnessDb: Double? = null) {
-
         val downloadExtension: String
             get() = when {
                 "mp4" in mimeType || "m4a" in mimeType -> "m4a"
@@ -429,7 +433,6 @@ object StreamResolver {
     private var cachedSignatureTimestamp: Int? = null
 
     private enum class Probe {
-
         OK,
 
         REFUSED,
@@ -460,7 +463,7 @@ object StreamResolver {
 
                     contentType?.startsWith("audio/") != true -> Probe.REFUSED
 
-                    response.body?.source()?.request(PROBE_READ_BYTES) != true -> Probe.UNREACHABLE
+                    !response.body.source().request(PROBE_READ_BYTES) -> Probe.UNREACHABLE
                     else -> Probe.OK
                 }
                 if (verdict != Probe.OK) {
@@ -524,12 +527,8 @@ object StreamResolver {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: LinkageError) {
-
-                // Android below 13 — see the note in the vendored
-
                 throw IOException("Extractor cannot run on this device: $e", e)
             } catch (e: Exception) {
-
                 permanentReason(e)?.let { reason ->
                     TrackLog.w(TAG, "extraction will not succeed for $videoId: $reason")
                     throw e

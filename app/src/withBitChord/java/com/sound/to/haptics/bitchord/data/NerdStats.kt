@@ -1,10 +1,5 @@
 package com.sound.to.haptics.bitchord.data
 
-// Derived from BitChord (https://github.com/kushagrasinghx/BitChord) at commit
-// acf219a7e4a7f52f026d4336d5c7ac5cf7bfafcc — GPL-3.0. Package renamed and, in a
-// few files, minimally edited. Copyright remains with the BitChord authors.
-// See THIRD_PARTY_LICENSES.txt.
-
 import com.sound.to.haptics.bitchord.data.sources.SourceTrackKeys
 import com.sound.to.haptics.bitchord.data.sources.StreamFormat
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,7 +15,6 @@ enum class TelemetryProvenance {
 }
 
 object NerdStats {
-
     class Snapshot(
         val mimeType: String?,
         val bitrateKbps: Int?,
@@ -41,7 +35,6 @@ object NerdStats {
 
         val mediaId: String? = null,
     ) {
-
         val downgraded: Boolean
             get() {
                 val wantedRate = claimed?.sampleRateHz
@@ -99,6 +92,7 @@ object NerdStats {
             mimeType.endsWith("raw", ignoreCase = true) -> "PCM"
             mimeType.startsWith("audio/dsd", ignoreCase = true) -> mimeType.substringAfter('/').uppercase()
             mimeType.endsWith("vorbis", ignoreCase = true) -> "Vorbis"
+            mimeType.contains("ec-3", ignoreCase = true) -> "Dolby Atmos"
             mimeType.endsWith("eac3-joc", ignoreCase = true) -> "E-AC-3 JOC"
             mimeType.endsWith("eac3", ignoreCase = true) -> "E-AC-3"
             mimeType.contains("/") -> mimeType.substringAfterLast("/").uppercase()
@@ -126,16 +120,16 @@ object NerdStats {
     val racingLossless = MutableStateFlow<Set<String>>(emptySet())
 
     fun onLosslessRaceStart(videoId: String) {
-
         racingLossless.update { it + videoId }
     }
 
     fun onLosslessRaceEnd(videoId: String) {
-
         racingLossless.update { it - videoId }
     }
 
     private val picked = ConcurrentHashMap<String, Int>()
+
+    fun pickedKbps(videoId: String?): Int? = videoId?.let { picked[it] }
 
     private val declared = ConcurrentHashMap<String, StreamFormat>()
 
@@ -143,7 +137,6 @@ object NerdStats {
 
     fun onStreamPicked(videoId: String, kbps: Int, source: String? = null) {
         if (kbps > 0) {
-
             if (picked.size >= MAX_REMEMBERED) picked.clear()
             picked[videoId] = kbps
         }

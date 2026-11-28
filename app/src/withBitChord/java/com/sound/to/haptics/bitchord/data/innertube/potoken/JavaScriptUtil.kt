@@ -1,4 +1,4 @@
-﻿package com.sound.to.haptics.bitchord.data.innertube.potoken
+package com.sound.to.haptics.bitchord.data.innertube.potoken
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull

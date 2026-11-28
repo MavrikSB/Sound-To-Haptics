@@ -39,6 +39,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.sound.to.haptics.ui.liquid.backdrop.backdrops.layerBackdrop
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -49,7 +51,6 @@ import com.sound.to.haptics.MainViewModel
 import com.sound.to.haptics.debug.DebugToolsScreen
 import com.sound.to.haptics.debug.DebugToolsViewModel
 import com.sound.to.haptics.settings.AppSettings
-import com.sound.to.haptics.settings.BackgroundStyle
 import com.sound.to.haptics.ui.icons.BitChordLogo
 import com.sound.to.haptics.ui.motion.reducedMotionTransition
 import com.sound.to.haptics.ui.motion.sharedAxisXTransition
@@ -57,8 +58,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
-import kotlin.math.sin
 
 private data class BottomTab(val label: String, val debugOnly: Boolean = false)
 
@@ -74,12 +73,9 @@ private const val SETTINGS_TAB_INDEX = 2
 
 @Composable
 fun RootScreen() {
-
     var selectedTab by rememberSaveable("navigation_functional_v3") { mutableIntStateOf(OFFLINE_TAB_INDEX) }
     val tabStack = remember { mutableStateListOf(selectedTab) }
     var navForward by remember { mutableStateOf(true) }
-    var showStartup by rememberSaveable { mutableStateOf(true) }
-    var showOnboarding by rememberSaveable { mutableStateOf(!AppSettings.state.value.onboardingCompleted) }
     val scope = rememberCoroutineScope()
     val backProgress = remember { Animatable(0f) }
 
@@ -92,9 +88,12 @@ fun RootScreen() {
     }
 
     val offlineViewModel: MainViewModel = viewModel()
-    val debugViewModel: DebugToolsViewModel = viewModel()
+    var debugOpened by rememberSaveable { mutableStateOf(false) }
+    val onDebugTab = bottomTabs.getOrNull(selectedTab)?.debugOnly == true
+    LaunchedEffect(onDebugTab) { if (onDebugTab) debugOpened = true }
+    val debugViewModel: DebugToolsViewModel? = if (debugOpened || onDebugTab) viewModel() else null
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val offlineState by offlineViewModel.uiState.collectAsState()
-    val featureFlags by debugViewModel.featureFlags.collectAsState()
     val appSettings by AppSettings.state.collectAsState()
     var interactionToken by remember { mutableIntStateOf(0) }
 
@@ -128,11 +127,6 @@ fun RootScreen() {
         }
     }
 
-    LaunchedEffect(Unit) {
-        if (!featureFlags.bypassBootAnimation) delay(1450)
-        showStartup = false
-    }
-
     val backScale = 1f - backProgress.value * 0.05f
     val backTranslation = backProgress.value * 48f
 
@@ -144,63 +138,18 @@ fun RootScreen() {
 
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            if (featureFlags.dynamicBackground && appSettings.backgroundStyle != BackgroundStyle.OFF) {
-                DriftingBackground(
-                    energy = if (offlineState.playerState.isPlaying) 0.64f + 0.36f * abs(sin(offlineState.playerState.currentPosition / 145f)) else 0.08f,
-                    interactionToken = interactionToken,
-                    lowFx = featureFlags.simulateLowEndGpu,
-                    frozen = appSettings.backgroundStyle == BackgroundStyle.STATIC || appSettings.reduceMotion,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            Scaffold(
-                containerColor = Color.Transparent,
-                bottomBar = {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                        bottomTabs.forEachIndexed { index, tab ->
-                            val selected = selectedTab == index
-                            val iconScale by animateFloatAsState(
-                                targetValue = if (appSettings.reduceMotion) 1f else if (selected) 1.14f else 1f,
-                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-                                label = "BottomNavIconScale",
-                            )
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { ambientInteraction(); navigateTo(index) },
-                                icon = {
-                                    Box(Modifier.scale(iconScale)) {
-                                        when {
-                                            tab.debugOnly -> Icon(Icons.Rounded.BugReport, contentDescription = tab.label)
-                                            index == BITCHORD_TAB_INDEX -> BitChordLogo(
-                                                modifier = Modifier.size(24.dp),
-                                                tint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                waveTint = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                                            )
-                                            index == SETTINGS_TAB_INDEX -> Icon(Icons.Rounded.Settings, contentDescription = tab.label)
-                                            else -> Icon(Icons.Rounded.GraphicEq, contentDescription = tab.label)
-                                        }
-                                    }
-                                },
-                                label = { Text(tab.label) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                ),
-                            )
-                        }
-                    }
-                },
-            ) { padding ->
+            val barSpace = com.sound.to.haptics.ui.components.glassTabBarSpace()
+            val hideBar = com.sound.to.haptics.ui.components.AppChrome.playerExpanded
+            val rootBackdrop = com.sound.to.haptics.ui.liquid.backdrop.backdrops.rememberLayerBackdrop()
+            Box(Modifier.fillMaxSize()) {
                 Box(
-                    Modifier.fillMaxSize().padding(padding).graphicsLayer {
+                    Modifier.fillMaxSize().layerBackdrop(rootBackdrop).graphicsLayer {
                         scaleX = backScale
                         scaleY = backScale
                         translationX = backTranslation
                     },
                 ) {
+                    Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.background))
                     AnimatedContent(
                         targetState = selectedTab,
                         transitionSpec = {
@@ -209,38 +158,49 @@ fun RootScreen() {
                         },
                         label = "TabTransition",
                     ) { tab ->
+                      androidx.compose.runtime.CompositionLocalProvider(
+                        com.sound.to.haptics.ui.components.LocalBottomChromeInset provides if (hideBar) 0.dp else barSpace,
+                      ) {
                         when (tab) {
                             OFFLINE_TAB_INDEX -> HapticStudioScreen(offlineViewModel)
                             BITCHORD_TAB_INDEX -> BitChordUnavailablePlaceholder()
                             SETTINGS_TAB_INDEX -> SettingsScreen(
-                                onClearHapticCache = debugViewModel::clearBitChordHapticCache,
+                                onClearHapticCache = { com.sound.to.haptics.haptics.TrackHapticCache(appContext).clearAll() },
                                 onClearLibrary = offlineViewModel::clearLibrary,
-                                onOpenTutorial = {
-                                    AppSettings.reopenOnboarding()
-                                    showOnboarding = true
-                                },
                             )
-                            else -> DebugToolsScreen(debugViewModel)
+                            else -> debugViewModel?.let { DebugToolsScreen(it) }
                         }
+                      }
                     }
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !hideBar,
+                    enter = androidx.compose.animation.slideInVertically { it } + fadeIn(),
+                    exit = androidx.compose.animation.slideOutVertically { it } + fadeOut(),
+                    modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
+                ) {
+                    com.sound.to.haptics.ui.components.GlassTabBar(
+                        tabs = bottomTabs.mapIndexed { index, tab ->
+                            com.sound.to.haptics.ui.components.GlassTab(tab.label) { tint, _ ->
+                                when {
+                                    tab.debugOnly -> Icon(Icons.Rounded.BugReport, contentDescription = tab.label, tint = tint)
+                                    index == BITCHORD_TAB_INDEX -> BitChordLogo(modifier = Modifier.size(24.dp), tint = tint)
+                                    index == SETTINGS_TAB_INDEX -> Icon(Icons.Rounded.Settings, contentDescription = tab.label, tint = tint)
+                                    else -> Icon(Icons.Rounded.GraphicEq, contentDescription = tab.label, tint = tint)
+                                }
+                            }
+                        },
+                        selectedIndex = selectedTab,
+                        onSelect = { index -> ambientInteraction(); navigateTo(index) },
+                        backdrop = rootBackdrop,
+                    )
+                }
+                androidx.compose.runtime.CompositionLocalProvider(com.sound.to.haptics.ui.liquid.LocalAppBackdrop provides rootBackdrop) {
+                    com.sound.to.haptics.ui.apple.GlassOverlayHost()
                 }
             }
 
-            AnimatedVisibility(
-                visible = showStartup && !featureFlags.bypassBootAnimation,
-                enter = if (appSettings.reduceMotion) fadeIn(tween(1)) else fadeIn(tween(180)),
-                exit = if (appSettings.reduceMotion) fadeOut(tween(1)) else fadeOut(tween(420)),
-            ) {
-                StartupScreen()
-            }
-            AnimatedVisibility(
-                visible = showOnboarding && !showStartup,
-                enter = if (appSettings.reduceMotion) fadeIn(tween(1)) else fadeIn(tween(220)),
-                exit = if (appSettings.reduceMotion) fadeOut(tween(1)) else fadeOut(tween(180)),
-            ) {
-                OnboardingScreen(onFinished = { showOnboarding = false })
-            }
-            if (BuildConfig.DEBUG) {
+            if (BuildConfig.DEBUG && debugViewModel != null) {
                 val wireframe by debugViewModel.wireframeBounds.collectAsState()
                 val grid by debugViewModel.alignmentGrid.collectAsState()
                 val margins by debugViewModel.marginPaddingOverlay.collectAsState()
@@ -254,9 +214,9 @@ fun RootScreen() {
 private fun BitChordUnavailablePlaceholder() {
     val cs = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
-        androidx.compose.material3.Surface(shape = MaterialTheme.shapes.extraLarge, color = cs.surfaceContainer, tonalElevation = 2.dp) {
+        Box(Modifier.clip(com.sound.to.haptics.ui.apple.GroupShape).background(cs.surfaceVariant)) {
             androidx.compose.foundation.layout.Column(Modifier.padding(32.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-                BitChordLogo(modifier = Modifier.size(42.dp), tint = cs.primary)
+                BitChordLogo(modifier = Modifier.size(42.dp), tint = com.sound.to.haptics.ui.theme.GlassAccentRed)
                 Text("BitChord mode", style = MaterialTheme.typography.headlineSmall, color = cs.onSurface, modifier = Modifier.padding(top = 16.dp))
                 Text("Still Work In Progress!", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
             }

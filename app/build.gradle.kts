@@ -11,13 +11,14 @@ plugins {
 android {
     namespace = "com.sound.to.haptics"
     compileSdk = 37
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.sound.to.haptics"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "3.0"
+        versionCode = 4
+        versionName = "4.0"
 
         ndk {
             abiFilters += listOf(
@@ -68,7 +69,7 @@ android {
                 "proguard-rules.pro"
             )
 
-            if (signingConfigs.getByName("release").storeFile != null) {
+            if (signingConfigs.getByName("release").storeFile?.exists() == true) {
                 signingConfig = signingConfigs.getByName("release")
             } else {
                 signingConfig = signingConfigs.getByName("debug")
@@ -93,13 +94,15 @@ android {
     }
 }
 
+androidComponents {
+    beforeVariants(selector().withBuildType("debug")) { it.enable = false }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
-
-// NewPipeExtractor ships org.schabi.newpipe.extractor.utils.Utils; this module
 
 val newPipeExtractorRaw: Configuration by configurations.creating {
     isTransitive = false
@@ -114,7 +117,6 @@ val newPipeExtractorStripped = tasks.register<org.gradle.api.tasks.bundling.Jar>
     archiveFileName.set("NewPipeExtractor-v0.26.3-noutils.jar")
     destinationDirectory.set(layout.buildDirectory.dir("stripped-libs"))
     from(provider { newPipeExtractorRaw.map { zipTree(it) } }) {
-
         exclude("org/schabi/newpipe/extractor/utils/Utils.class")
         exclude("org/schabi/newpipe/extractor/utils/Utils\$*.class")
     }
@@ -133,6 +135,12 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.compose.ui:ui:1.10.2")
+    implementation("androidx.compose.ui:ui-graphics:1.10.2")
+    implementation("androidx.compose.foundation:foundation:1.10.2")
+    implementation("androidx.compose.animation:animation:1.10.2")
+    implementation("androidx.compose.runtime:runtime:1.10.2")
+    implementation("io.github.kyant0:shapes:1.2.0")
 
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.1")
     implementation("androidx.navigation:navigation-compose:2.7.7")
@@ -141,8 +149,10 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.6.0")
     implementation("com.moizhassan.ffmpeg:ffmpeg-kit-16kb:6.1.1")
     implementation("io.hapticlabs:hapticlabsplayer:0.6.3")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
 
     "withBitChordImplementation"("androidx.media3:media3-exoplayer:1.11.0")
+    "withBitChordImplementation"("androidx.media3:media3-exoplayer-hls:1.11.0")
     "withBitChordImplementation"("androidx.media3:media3-session:1.11.0")
     "withBitChordImplementation"("androidx.media3:media3-common:1.11.0")
     "withBitChordImplementation"("androidx.media3:media3-datasource-okhttp:1.11.0")
@@ -155,8 +165,6 @@ dependencies {
     "withBitChordImplementation"("com.squareup.okhttp3:okhttp:4.12.0")
 
     "withBitChordImplementation"("com.github.MetrolistGroup.innertubex:innertubex-android:v0.11.7")
-
-    // newPipeExtractorStripped task above; the transitive dependencies it would
 
     "withBitChordImplementation"(files(newPipeExtractorStripped))
     "withBitChordImplementation"("com.github.TeamNewPipe:nanojson:e9d656ddb49a412a5a0a5d5ef20ca7ef09549996")
@@ -179,4 +187,77 @@ dependencies {
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+val isWindowsHost = System.getProperty("os.name").startsWith("Windows")
+val isMacHost = System.getProperty("os.name").startsWith("Mac")
+val rustWork = File(System.getProperty("user.home"), ".cargo-targets/sound-to-haptics")
+val rustCrate = rootProject.file("rust/sth-native")
+val rustJniLibs = layout.buildDirectory.dir("rustJniLibs")
+val rustAbis = mapOf("arm64-v8a" to "aarch64-linux-android")
+val rustLibName = "libsth_native.so"
+val hostRustLib = rustWork.resolve(
+    "target/release/" + when {
+        isWindowsHost -> "sth_native.dll"
+        isMacHost -> "libsth_native.dylib"
+        else -> "libsth_native.so"
+    },
+)
+val cargoExe = File(System.getProperty("user.home"), ".cargo/bin/cargo" + if (isWindowsHost) ".exe" else "")
+val ndkHostTag = when {
+    isWindowsHost -> "windows-x86_64"
+    isMacHost -> "darwin-x86_64"
+    else -> "linux-x86_64"
+}
+
+val stageRustCrate = tasks.register<Sync>("stageRustCrate") {
+    onlyIf { cargoExe.exists() }
+    from(rustCrate) { exclude("target") }
+    into(rustWork.resolve("crate"))
+}
+
+val cargoBuilds = rustAbis.map { (abi, triple) ->
+    tasks.register<Exec>("cargoBuild" + abi.filter { it.isLetterOrDigit() }.replaceFirstChar { it.uppercase() }) {
+        dependsOn(stageRustCrate)
+        onlyIf { cargoExe.exists() }
+        inputs.dir(rustCrate.resolve("src"))
+        inputs.file(rustCrate.resolve("Cargo.toml"))
+        outputs.file(rustWork.resolve("target/$triple/release/$rustLibName"))
+        workingDir(rustWork.resolve("crate"))
+        val linker = android.ndkDirectory.resolve("toolchains/llvm/prebuilt/$ndkHostTag/bin/${triple}26-clang" + if (isWindowsHost) ".cmd" else "")
+        environment("CARGO_TARGET_DIR", rustWork.resolve("target").absolutePath)
+        environment("CARGO_TARGET_" + triple.uppercase().replace('-', '_') + "_LINKER", linker.absolutePath)
+        commandLine(cargoExe.absolutePath, "build", "--release", "--lib", "--target", triple)
+    }
+}
+
+val cargoBuildHost = tasks.register<Exec>("cargoBuildHost") {
+    dependsOn(stageRustCrate)
+    onlyIf { cargoExe.exists() }
+    inputs.dir(rustCrate.resolve("src"))
+    inputs.file(rustCrate.resolve("Cargo.toml"))
+    outputs.file(hostRustLib)
+    workingDir(rustWork.resolve("crate"))
+    environment("CARGO_TARGET_DIR", rustWork.resolve("target").absolutePath)
+    commandLine(cargoExe.absolutePath, "build", "--release", "--lib")
+}
+
+val copyRustJniLibs = tasks.register<Sync>("copyRustJniLibs") {
+    dependsOn(cargoBuilds)
+    rustAbis.forEach { (abi, triple) ->
+        from(rustWork.resolve("target/$triple/release")) {
+            include(rustLibName)
+            into(abi)
+        }
+    }
+    into(rustJniLibs)
+}
+
+android.sourceSets.getByName("main").jniLibs.srcDir(rustJniLibs)
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
+    dependsOn(copyRustJniLibs)
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(cargoBuildHost)
+    systemProperty("sth.native.host", hostRustLib.absolutePath)
 }

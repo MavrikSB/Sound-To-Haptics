@@ -1,0 +1,26 @@
+AI stem separation (Transient engine)
+
+ONNX Runtime for Android (com.microsoft.onnxruntime:onnxruntime-android)
+Copyright (c) Microsoft Corporation. MIT License.
+https://github.com/microsoft/onnxruntime
+
+Spleeter 4-stem models (vocals, drums, bass, other)
+Copyright (c) 2019-present Deezer SA. Weights released under the MIT License
+(see https://github.com/deezer/spleeter; licence discussion: deezer/spleeter#898).
+
+ONNX graphs "*.fp16.onnx" from https://huggingface.co/Best-Practice/spleeter-4stems-onnx
+(Apache License 2.0; derived from sherpa-onnx, https://github.com/k2-fsa/sherpa-onnx).
+The models are not bundled with this app; they are downloaded on request from the
+URL above, pinned to one revision and verified against their published SHA-256.
+
+MIT License: Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including without
+limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom
+the Software is furnished to do so, subject to the following conditions: The
+above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS
+IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
+
+Apache License 2.0: http://www.apache.org/licenses/LICENSE-2.0

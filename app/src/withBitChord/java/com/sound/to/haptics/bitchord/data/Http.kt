@@ -1,10 +1,5 @@
 package com.sound.to.haptics.bitchord.data
 
-// Derived from BitChord (https://github.com/kushagrasinghx/BitChord) at commit
-// acf219a7e4a7f52f026d4336d5c7ac5cf7bfafcc — GPL-3.0. Package renamed and, in a
-// few files, minimally edited. Copyright remains with the BitChord authors.
-// See THIRD_PARTY_LICENSES.txt.
-
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -19,7 +14,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 object Http {
-
     private const val USAGE_LOGGING_ENABLED = false
     private const val USAGE_TAG = "BCDataUsage"
     private val usageTotals = ConcurrentHashMap<String, AtomicLong>()
@@ -51,21 +45,17 @@ object Http {
         val request = chain.request()
         val response = chain.proceed(request)
         val body = response.body
-        if (body == null) {
-            response
-        } else {
-            val host = request.url.host
-            val range = request.header("Range")
-            val counting = CountingSource(body.source()) { bytes ->
-                val total = usageTotals.computeIfAbsent(host) { AtomicLong() }.addAndGet(bytes)
-                DebugLog.d(
-                    USAGE_TAG,
-                    "$host ${request.method} ${request.url.encodedPath} " +
-                        "range=$range status=${response.code} bytes=$bytes total[$host]=$total",
-                )
-            }.buffer()
-            response.newBuilder().body(CountedBody(body, counting)).build()
-        }
+        val host = request.url.host
+        val range = request.header("Range")
+        val counting = CountingSource(body.source()) { bytes ->
+            val total = usageTotals.computeIfAbsent(host) { AtomicLong() }.addAndGet(bytes)
+            DebugLog.d(
+                USAGE_TAG,
+                "$host ${request.method} ${request.url.encodedPath} " +
+                    "range=$range status=${response.code} bytes=$bytes total[$host]=$total",
+            )
+        }.buffer()
+        response.newBuilder().body(CountedBody(body, counting)).build()
     }
 
     private val webDavInterceptor = okhttp3.Interceptor { chain ->

@@ -16,7 +16,6 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 class EightDAudioPlayer {
-
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var job: Job? = null
     private var audioTrack: AudioTrack? = null

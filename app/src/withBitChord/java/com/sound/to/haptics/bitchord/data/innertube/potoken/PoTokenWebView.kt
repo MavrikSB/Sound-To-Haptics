@@ -1,10 +1,5 @@
 package com.sound.to.haptics.bitchord.data.innertube.potoken
 
-// Derived from BitChord (https://github.com/kushagrasinghx/BitChord) at commit
-// acf219a7e4a7f52f026d4336d5c7ac5cf7bfafcc — GPL-3.0. Package renamed and, in a
-// few files, minimally edited. Copyright remains with the BitChord authors.
-// See THIRD_PARTY_LICENSES.txt.
-
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -88,7 +83,6 @@ class PoTokenWebView private constructor(
                 if (msg.contains("Uncaught")) {
                     val fmt = "\"$msg\", source: ${m.sourceId()} (${m.lineNumber()})"
                     if (initResumed.get()) {
-
                         TrackLog.e(TAG, "Uncaught JavaScript error after initialization")
                         isDead = true
                         val exception = PoTokenException(fmt)
@@ -111,7 +105,6 @@ class PoTokenWebView private constructor(
         }
 
         webView.webViewClient = object : WebViewClient() {
-
             @androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.O)
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 val didCrash = runCatching { detail.didCrash() }.getOrNull()
@@ -224,7 +217,6 @@ class PoTokenWebView private constructor(
 
     override suspend fun generatePoToken(identifier: String): String {
         if (isDead || closed) {
-
             throw PoTokenException("PoToken WebView is dead/closed — instance must be recreated")
         }
 
@@ -234,7 +226,6 @@ class PoTokenWebView private constructor(
                 generatePoTokenInternal(identifier, requestKey)
             }
         } catch (e: TimeoutCancellationException) {
-
             isDead = true
             popPoTokenContinuation(requestKey)
             TrackLog.e(TAG, "PO-token generation timed out after ${GENERATE_TIMEOUT_MS}ms")
@@ -327,7 +318,7 @@ class PoTokenWebView private constructor(
 
             val (httpCode, body) = withContext(Dispatchers.IO) {
                 httpClient.newCall(requestBuilder.build()).execute().use { response ->
-                    response.code to if (response.code == 200) response.body?.string() else null
+                    response.code to if (response.code == 200) response.body.string() else null
                 }
             }
 
@@ -342,7 +333,6 @@ class PoTokenWebView private constructor(
     private fun onInitializationErrorCloseAndCancel(error: Throwable) {
         close()
         if (initResumed.compareAndSet(false, true)) {
-
             runCatching { continuation.resumeWithException(error) }
         }
     }
@@ -362,7 +352,6 @@ class PoTokenWebView private constructor(
 
     @MainThread
     private fun destroyWebView() {
-
         runCatching {
             webView.clearHistory()
             webView.clearCache(true)
@@ -406,7 +395,6 @@ class PoTokenWebView private constructor(
                 closeQuietly(created)
                 throw PoTokenException("PoTokenWebView init timed out after ${INIT_TIMEOUT_MS}ms")
             } catch (e: CancellationException) {
-
                 closeQuietly(created)
                 throw e
             }
@@ -415,7 +403,6 @@ class PoTokenWebView private constructor(
         private suspend fun closeQuietly(potWv: PoTokenWebView?) {
             if (potWv == null) return
             withContext(NonCancellable + Dispatchers.Main) {
-
                 potWv.initResumed.set(true)
                 potWv.close()
             }

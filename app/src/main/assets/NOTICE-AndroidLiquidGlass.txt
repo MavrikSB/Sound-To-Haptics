@@ -1,0 +1,9 @@
+This app includes code from Kyant0/AndroidLiquidGlass
+(https://github.com/Kyant0/AndroidLiquidGlass), Copyright Kyant0,
+licensed under the Apache License, Version 2.0:
+https://www.apache.org/licenses/LICENSE-2.0
+
+Location: com.sound.to.haptics.ui.liquid (backdrop library, LiquidToggle,
+LiquidSlider, LiquidButton, LiquidBottomTabs and helpers). Packages were
+renamed and small Compose 1.7 compatibility edits were made; each file notes
+its origin.

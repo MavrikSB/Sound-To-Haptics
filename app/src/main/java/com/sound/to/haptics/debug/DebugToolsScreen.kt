@@ -65,6 +65,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -74,6 +75,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.sound.to.haptics.ui.apple.AppleSlider
+import com.sound.to.haptics.ui.apple.AppleSwitch
+import com.sound.to.haptics.ui.apple.GroupShape
+import com.sound.to.haptics.ui.theme.GlassAccentRed
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
@@ -86,8 +94,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sound.to.haptics.haptics.AnalysisDiagnostics
 import com.sound.to.haptics.haptics.CaptureDiagnostics
-import com.sound.to.haptics.haptics.TransientDiagnostics
-import com.sound.to.haptics.haptics.TransientQualityTest
 import com.sound.to.haptics.ui.AdaptiveContentWidth
 import com.sound.to.haptics.ui.PressableFilledTonalButton
 import com.sound.to.haptics.ui.PressableOutlinedButton
@@ -107,6 +113,7 @@ import kotlin.math.roundToInt
 @Composable
 fun DebugToolsScreen(viewModel: DebugToolsViewModel = viewModel()) {
     val cs = MaterialTheme.colorScheme
+    @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
 
     DisposableEffect(Unit) {
@@ -114,7 +121,8 @@ fun DebugToolsScreen(viewModel: DebugToolsViewModel = viewModel()) {
         onDispose {
             viewModel.stopSensors()
             viewModel.stopEightDAudio()
-            viewModel.stopQualityTest()
+            viewModel.stopStem()
+            viewModel.stopMotorCheck()
         }
     }
 
@@ -125,7 +133,8 @@ fun DebugToolsScreen(viewModel: DebugToolsViewModel = viewModel()) {
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(Spacing.Xl),
+                    .padding(Spacing.Xl)
+                    .padding(bottom = com.sound.to.haptics.ui.components.LocalBottomChromeInset.current),
             ) {
                 DebugMenuHeader()
                 Spacer(Modifier.height(Spacing.Lg))
@@ -218,14 +227,46 @@ fun DebugToolsScreen(viewModel: DebugToolsViewModel = viewModel()) {
                 }
                 Spacer(Modifier.height(Spacing.Lg))
                 StaggeredEntrance(14) {
-                    SectionCard(title = "Musical Layer Analysis", icon = Icons.Rounded.GraphicEq) {
-                        AnalysisDiagnosticsSection()
+                    SectionCard(title = "Transient Self-Test", icon = Icons.Rounded.GraphicEq) {
+                        val report by viewModel.selfTest.collectAsState()
+                        Text(
+                            report ?: "Runs AI stem splitting, drum and bass analysis, and the haptic track on the demo song's first 30 s.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DebugChip("Run self-test", false) { viewModel.runTransientSelfTest() }
+                            DebugChip("Play result", false) { viewModel.playTransientSelfTest() }
+                        }
                     }
                 }
                 Spacer(Modifier.height(Spacing.Lg))
-                StaggeredEntrance(15) {
-                    SectionCard(title = "Transient Mode Diagnostics", icon = Icons.Rounded.GraphicEq) {
-                        TransientDiagnosticsSection(viewModel)
+                StaggeredEntrance(14) {
+                    SectionCard(title = "Motor Check", icon = Icons.Rounded.GraphicEq) {
+                        val status by viewModel.motorCheck.collectAsState()
+                        Text(
+                            status ?: "Plays the demo's Transient haptics with the music removed from the file, so you can tell the motor apart from the speaker. Play the demo in Transient once first.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DebugChip("Haptics only", false) { viewModel.playMotorCheck() }
+                            DebugChip("Stop", false) { viewModel.stopMotorCheck() }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(Spacing.Lg))
+                StaggeredEntrance(14) {
+                    SectionCard(title = "Stem Lab", icon = Icons.Rounded.GraphicEq) {
+                        StemLabSection(viewModel)
+                    }
+                }
+                Spacer(Modifier.height(Spacing.Lg))
+                StaggeredEntrance(14) {
+                    SectionCard(title = "Musical Layer Analysis", icon = Icons.Rounded.GraphicEq) {
+                        AnalysisDiagnosticsSection()
                     }
                 }
                 Spacer(Modifier.height(Spacing.Lg))
@@ -243,22 +284,18 @@ fun DebugToolsScreen(viewModel: DebugToolsViewModel = viewModel()) {
 @Composable
 private fun DebugMenuHeader() {
     val cs = MaterialTheme.colorScheme
-    Surface(
-        shape = MaterialTheme.shapes.extraLarge,
-        color = cs.errorContainer,
-        modifier = Modifier.fillMaxWidth(),
+    Box(
+        modifier = Modifier.fillMaxWidth().clip(GroupShape).background(GlassAccentRed.copy(alpha = 0.16f)),
     ) {
         Column(modifier = Modifier.padding(Spacing.Lg)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(shape = CircleShape, color = cs.onErrorContainer.copy(alpha = 0.12f), contentColor = cs.onErrorContainer) {
-                    Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Warning, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
+                Box(Modifier.size(36.dp).clip(CircleShape).background(GlassAccentRed.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Warning, contentDescription = null, tint = GlassAccentRed, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(Spacing.Md))
                 Text(
                     "DEBUG MENU",
-                    color = cs.onErrorContainer,
+                    color = GlassAccentRed,
                     fontWeight = FontWeight.Black,
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.titleMedium,
@@ -267,7 +304,7 @@ private fun DebugMenuHeader() {
             Spacer(Modifier.height(Spacing.Sm))
             Text(
                 "Not included in release builds.",
-                color = cs.onErrorContainer.copy(alpha = 0.85f),
+                color = cs.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -277,11 +314,8 @@ private fun DebugMenuHeader() {
 @Composable
 private fun SectionCard(title: String, icon: ImageVector, content: @Composable ColumnScope.() -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Surface(
-        shape = MaterialTheme.shapes.extraLarge,
-        color = cs.surfaceContainer,
-        tonalElevation = 1.dp,
-        modifier = Modifier.fillMaxWidth(),
+    Box(
+        modifier = Modifier.fillMaxWidth().clip(GroupShape).background(cs.surfaceVariant),
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(Spacing.Lg)) {
             SectionHeader(icon = icon, title = title)
@@ -336,7 +370,7 @@ private fun PerformanceOverlaySection(viewModel: DebugToolsViewModel) {
 @Composable
 private fun MetricTile(label: String, value: String, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
-    Surface(shape = MaterialTheme.shapes.large, color = cs.surfaceContainerHigh, tonalElevation = 1.dp, modifier = modifier) {
+    Box(modifier.clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainerHighest)) {
         Column(Modifier.padding(Spacing.Md)) {
             Text(label, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
             Text(
@@ -377,36 +411,15 @@ private fun LayoutMotionInspectorSection(viewModel: DebugToolsViewModel) {
 @Composable
 private fun MotionSpeedChip(speed: MotionSpeed, selected: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    OutlinedButton(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = if (selected) cs.secondaryContainer else Color.Transparent,
-            contentColor = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant,
-        ),
-    ) {
-        Text(speed.label, style = MaterialTheme.typography.labelMedium)
-    }
+    DebugChip(speed.label, selected, onClick)
 }
 
 @Composable
 private fun FeatureToggleSection(viewModel: DebugToolsViewModel) {
     val flags by viewModel.featureFlags.collectAsState()
 
-    ToggleRow("Dynamic background", flags.dynamicBackground) {
-        viewModel.updateFeatureFlags { current -> current.copy(dynamicBackground = it) }
-    }
-    ToggleRow("Monet engine", flags.monetEngine) {
-        viewModel.updateFeatureFlags { current -> current.copy(monetEngine = it) }
-    }
-    ToggleRow("Fallback theme", flags.fallbackTheme) {
-        viewModel.updateFeatureFlags { current -> current.copy(fallbackTheme = it) }
-    }
     ToggleRow("Force dark tonal elevation", flags.forceDarkTonalElevation) {
         viewModel.updateFeatureFlags { current -> current.copy(forceDarkTonalElevation = it) }
-    }
-    ToggleRow("Bypass boot animation", flags.bypassBootAnimation) {
-        viewModel.updateFeatureFlags { current -> current.copy(bypassBootAnimation = it) }
     }
     ToggleRow("Simulate low-end GPU", flags.simulateLowEndGpu) {
         viewModel.updateFeatureFlags { current -> current.copy(simulateLowEndGpu = it) }
@@ -418,7 +431,7 @@ private fun ConsoleLogSection(viewModel: DebugToolsViewModel) {
     val cs = MaterialTheme.colorScheme
     val lines by viewModel.consoleLines.collectAsState()
 
-    Surface(shape = MaterialTheme.shapes.large, color = Color.Black.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.55f))) {
         Column(Modifier.padding(Spacing.Md)) {
             Text("Filter: INFO / WARN / ERROR / DEBUG", color = cs.tertiary, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
             Spacer(Modifier.height(Spacing.Sm))
@@ -438,10 +451,9 @@ private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = cs.onSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(end = Spacing.Lg))
-        Switch(
+        AppleSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = cs.tertiary),
         )
     }
 }
@@ -455,7 +467,7 @@ private fun DeviceInfoSection(info: DeviceInfo) {
         InfoRow("Android", "${info.androidVersion} (API ${info.apiLevel})")
         InfoRow("Build", info.buildId)
         InfoRow("Fingerprint", info.fingerprint)
-        HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.Sm), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+        Box(Modifier.padding(vertical = Spacing.Sm).fillMaxWidth().height(0.5.dp).background(MaterialTheme.colorScheme.outline))
         InfoRow("Package", info.applicationId)
         InfoRow("App Version", "${info.appVersionName} (${info.appVersionCode})")
     }
@@ -479,7 +491,7 @@ private fun SystemStatsSection(viewModel: DebugToolsViewModel) {
         Text("Low memory right now", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
     }
     InfoRow("Screen", "${display.widthPx}×${display.heightPx} @ ${display.densityDpi}dpi")
-    HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.Sm), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+    Box(Modifier.padding(vertical = Spacing.Sm).fillMaxWidth().height(0.5.dp).background(MaterialTheme.colorScheme.outline))
     CapabilityRow("Microphone permission", permissions.recordAudio)
 }
 
@@ -550,11 +562,10 @@ private fun HapticTestingSection(viewModel: DebugToolsViewModel) {
         color = cs.onSurfaceVariant,
         style = MaterialTheme.typography.bodySmall,
     )
-    Slider(
+    AppleSlider(
         value = amplitude,
         onValueChange = { amplitude = it },
         valueRange = 1f..255f,
-        colors = SliderDefaults.colors(thumbColor = cs.tertiary, activeTrackColor = cs.tertiary),
         modifier = Modifier.fillMaxWidth(),
     )
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Sm), modifier = Modifier.fillMaxWidth()) {
@@ -671,10 +682,9 @@ private fun HapticSequencerSection(viewModel: DebugToolsViewModel) {
             Text("Accent every 4th beat", color = cs.onSurface, style = MaterialTheme.typography.bodyMedium)
             Text("Useful for feeling drift and missed pulses.", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
         }
-        Switch(
+        AppleSwitch(
             checked = accented,
             onCheckedChange = { accented = it },
-            colors = SwitchDefaults.colors(checkedTrackColor = cs.tertiary),
         )
     }
 
@@ -707,15 +717,7 @@ private fun HapticSequencerSection(viewModel: DebugToolsViewModel) {
 
 @Composable
 private fun EffectChip(label: String, onClick: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    OutlinedButton(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        interactionSource = interaction,
-        modifier = Modifier.pressScale(interaction),
-    ) {
-        Text(label, style = MaterialTheme.typography.labelMedium)
-    }
+    DebugChip(label, selected = false, onClick = onClick)
 }
 
 @Composable
@@ -853,13 +855,12 @@ private fun EightDAudioSection(viewModel: DebugToolsViewModel) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("Pulse haptics with it", color = cs.onSurface.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium)
-        Switch(
+        AppleSwitch(
             checked = hapticSync,
             onCheckedChange = {
                 hapticSync = it
                 viewModel.eightDPlayer.hapticSyncEnabled = it
             },
-            colors = SwitchDefaults.colors(checkedTrackColor = cs.tertiary),
         )
     }
 
@@ -887,11 +888,10 @@ private fun LabeledSlider(label: String, valueText: String, value: Float, range:
         Text(label, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
         Text(valueText, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
     }
-    Slider(
+    AppleSlider(
         value = value,
         onValueChange = onChange,
         valueRange = range,
-        colors = SliderDefaults.colors(thumbColor = cs.tertiary, activeTrackColor = cs.tertiary),
         modifier = Modifier.fillMaxWidth(),
     )
 }
@@ -1074,125 +1074,6 @@ private fun LayerGraph(label: String, values: List<Float>, color: Color) {
 }
 
 @Composable
-private fun TransientDiagnosticsSection(viewModel: DebugToolsViewModel) {
-    val cs = MaterialTheme.colorScheme
-    val diag by TransientDiagnostics.state.collectAsState()
-    val qualityState by viewModel.qualityTestState.collectAsState()
-
-    if (diag.rms.isEmpty()) {
-        Text(
-            "Run an Offline conversion in Transient Mode to populate this timeline, or run a synthetic quality test below.",
-            color = cs.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall,
-        )
-    } else {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.Md)) {
-            MetricTile("BPM (est.)", if (diag.bpm > 0f) "%.0f".format(diag.bpm) else "—", modifier = Modifier.weight(1f))
-            MetricTile("Confidence", "%.0f%%".format(diag.beatConfidence * 100), modifier = Modifier.weight(1f))
-        }
-        Spacer(Modifier.height(Spacing.Md))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.Md)) {
-            MetricTile("Accents", diag.accentCount.toString(), modifier = Modifier.weight(1f))
-            MetricTile("Texture", diag.textureCount.toString(), modifier = Modifier.weight(1f))
-            MetricTile("Bed", diag.bedCount.toString(), modifier = Modifier.weight(1f))
-            MetricTile("Major", diag.majorAccentCount.toString(), modifier = Modifier.weight(1f))
-        }
-
-        LayerGraph("RMS", diag.rms, cs.onSurfaceVariant)
-        LayerGraph("BASS", diag.bass, cs.primary)
-        LayerGraph("MID", diag.mid, cs.tertiary)
-        LayerGraph("HIGH", diag.high, cs.secondary)
-        LayerGraph("ONSET SCORE", diag.onsetScore, cs.error)
-
-        Spacer(Modifier.height(Spacing.Sm))
-        Text("EVENT MARKERS  •  kick / snare / hi-hat", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-        MarkerRow(diag.kickMarkers, cs.primary)
-        MarkerRow(diag.snareMarkers, cs.error)
-        MarkerRow(diag.hihatMarkers, cs.tertiary)
-
-        LayerGraph("HAPTIC INTENSITY", diag.hapticIntensityEnvelope, SUPPORTED_COLOR)
-
-        Spacer(Modifier.height(Spacing.Sm))
-        Text("${diag.eventCount} total scheduled events", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-    }
-
-    AnimatedVisibility(
-        visible = diag.lastFiredType != null,
-        enter = fadeIn(androidx.compose.animation.core.tween(150)),
-        exit = fadeOut(androidx.compose.animation.core.tween(150)),
-    ) {
-        Column(Modifier.padding(top = Spacing.Md)) {
-            HorizontalDivider(modifier = Modifier.padding(bottom = Spacing.Md), color = cs.onSurface.copy(alpha = 0.08f))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Live: ${diag.lastFiredLayer?.name ?: "—"} / ${diag.lastFiredType?.name ?: "—"}",
-                    color = cs.onSurface,
-                    fontWeight = FontWeight.SemiBold,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    "int %.2f  •  offset %dms  •  %.0f/s".format(diag.lastFiredIntensity, diag.audioHapticOffsetMs, diag.liveEventDensityPerSecond),
-                    color = cs.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-        }
-    }
-
-    Spacer(Modifier.height(Spacing.Lg))
-    HorizontalDivider(modifier = Modifier.padding(bottom = Spacing.Md), color = cs.onSurface.copy(alpha = 0.08f))
-    Text("Quality Tests", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
-    Text(
-        "Generates a known synthetic signal and plays the real analysis result live through the haptics motor.",
-        color = cs.onSurfaceVariant,
-        style = MaterialTheme.typography.bodySmall,
-    )
-    Spacer(Modifier.height(Spacing.Sm))
-
-    val activeTest = when (val s = qualityState) {
-        is DebugToolsViewModel.QualityTestState.Analyzing -> s.test
-        is DebugToolsViewModel.QualityTestState.Playing -> s.test
-        is DebugToolsViewModel.QualityTestState.Failed -> s.test
-        DebugToolsViewModel.QualityTestState.Idle -> null
-    }
-
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.Sm), verticalArrangement = Arrangement.spacedBy(Spacing.Sm)) {
-        TransientQualityTest.entries.forEach { test ->
-            val isActive = test == activeTest
-            OutlinedButton(
-                onClick = { if (isActive) viewModel.stopQualityTest() else viewModel.runQualityTest(test) },
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = if (isActive) cs.tertiaryContainer else Color.Transparent,
-                    contentColor = if (isActive) cs.onTertiaryContainer else cs.onSurfaceVariant,
-                ),
-            ) {
-                Text(test.label, style = MaterialTheme.typography.labelMedium)
-            }
-        }
-    }
-
-    Spacer(Modifier.height(Spacing.Sm))
-    when (val s = qualityState) {
-        is DebugToolsViewModel.QualityTestState.Analyzing -> {
-            Text("Analyzing ${s.test.label}...", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        }
-        is DebugToolsViewModel.QualityTestState.Playing -> {
-            Text(
-                "Playing ${s.test.label}  •  ${s.eventCount} events  •  expect: ${s.test.expectation}",
-                color = cs.tertiary,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        is DebugToolsViewModel.QualityTestState.Failed -> {
-            Text("${s.test.label} produced no events — check onset thresholds.", color = cs.error, style = MaterialTheme.typography.bodySmall)
-        }
-        DebugToolsViewModel.QualityTestState.Idle -> Unit
-    }
-}
-
-@Composable
 private fun MarkerRow(markers: List<Boolean>, color: Color) {
     if (markers.isEmpty()) return
     Row(Modifier.fillMaxWidth().height(10.dp).padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -1232,8 +1113,8 @@ private fun CaptureDiagnosticsSection() {
     }
     diagnostics.lastError?.takeIf { it.isNotBlank() }?.let { error ->
         Spacer(Modifier.height(Spacing.Sm))
-        Surface(shape = MaterialTheme.shapes.medium, color = cs.errorContainer.copy(alpha = 0.45f)) {
-            Text(error, color = cs.onErrorContainer, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(Spacing.Md))
+        Box(Modifier.clip(RoundedCornerShape(10.dp)).background(GlassAccentRed.copy(alpha = 0.16f))) {
+            Text(error, color = cs.onBackground, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(Spacing.Md))
         }
     }
     Spacer(Modifier.height(Spacing.Sm))
@@ -1267,3 +1148,104 @@ private fun StorageSection(viewModel: DebugToolsViewModel, onCopyReport: () -> U
 }
 
 private val SUPPORTED_COLOR = Color(0xFF4CAF50)
+
+@Composable
+private fun DebugChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .pressScale(interaction)
+            .clip(CircleShape)
+            .background(if (selected) GlassAccentRed.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceContainerHighest)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) GlassAccentRed else MaterialTheme.colorScheme.onBackground)
+    }
+}
+
+@Composable
+private fun StemLabSection(viewModel: DebugToolsViewModel) {
+    val state by viewModel.stemLab.collectAsState()
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent(),
+    ) { uri -> uri?.let(viewModel::splitStems) }
+    val shaping = com.sound.to.haptics.settings.AppSettings.state.collectAsState().value.transientShaping
+    Text(
+        "Transient haptics",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Text(
+        "Punch keeps every kick, quiet ones included, and lets loud hits land harder. Continuous chain runs the Continuous mode filters on the drums and bass. Songs rebuild with the new choice the next time they play.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(8.dp))
+    com.sound.to.haptics.ui.apple.AppleSegmented(
+        options = com.sound.to.haptics.haptics.stems.TransientShaping.entries.map { it.label },
+        selectedIndex = shaping.coerceIn(0, com.sound.to.haptics.haptics.stems.TransientShaping.entries.lastIndex),
+        onSelect = com.sound.to.haptics.settings.AppSettings::setTransientShaping,
+    )
+    Spacer(Modifier.height(14.dp))
+    Text(
+        state.status ?: "Choose a song. The AI finds its drums and bass, then you can play each one alone: what you hear is what you feel.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (state.busy) {
+        Spacer(Modifier.height(10.dp))
+        Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(state.progress.coerceIn(0f, 1f)).clip(CircleShape).background(GlassAccentRed))
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        DebugChip(if (state.busy) "Splitting..." else "Choose audio", false) { if (!state.busy) pick.launch("audio/*") }
+    }
+    if (state.stems.isNotEmpty()) {
+        Spacer(Modifier.height(10.dp))
+        viewModel.stemGraph(state.selected)?.let { peaks ->
+            StemGraph(peaks, playing = state.playing == state.selected, position = viewModel::stemPositionMs)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            state.stems.forEach { stem ->
+                val on = state.playing == stem
+                val name = stem.name.lowercase().replaceFirstChar { it.uppercase() }
+                DebugChip(if (on) "Stop $name" else name, on) { viewModel.toggleStem(stem) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StemGraph(peaks: FloatArray, playing: Boolean, position: () -> Long) {
+    var pos by remember { mutableStateOf(0L) }
+    LaunchedEffect(playing) {
+        if (!playing) return@LaunchedEffect
+        while (true) { androidx.compose.runtime.withFrameNanos { }; pos = position() }
+    }
+    val wave = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    val line = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f)
+    androidx.compose.foundation.Canvas(
+        Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest),
+    ) {
+        val spanMs = 4000f
+        val startMs = pos - 1000f
+        val w = size.width
+        val h = size.height
+        val mid = h / 2f
+        fun x(ms: Float) = (ms - startMs) / spanMs * w
+        val bar = (w / (spanMs / com.sound.to.haptics.debug.StemLab.PEAK_MS)).coerceAtLeast(1f)
+        val first = (startMs / com.sound.to.haptics.debug.StemLab.PEAK_MS).toInt().coerceAtLeast(0)
+        val last = ((startMs + spanMs) / com.sound.to.haptics.debug.StemLab.PEAK_MS).toInt().coerceAtMost(peaks.size - 1)
+        for (i in first..last) {
+            val half = peaks[i] * h * 0.45f
+            drawRect(wave, topLeft = androidx.compose.ui.geometry.Offset(x(i * 10f), mid - half), size = androidx.compose.ui.geometry.Size(bar, half * 2))
+        }
+        drawLine(line, androidx.compose.ui.geometry.Offset(x(pos.toFloat()), 0f), androidx.compose.ui.geometry.Offset(x(pos.toFloat()), h), strokeWidth = 2.dp.toPx())
+    }
+    Spacer(Modifier.height(4.dp))
+    Text("The stem you hear and feel", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}

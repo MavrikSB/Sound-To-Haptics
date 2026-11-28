@@ -16,29 +16,47 @@ enum class ThemeMode(val label: String, val description: String) {
     }
 }
 
-enum class BackgroundStyle(val label: String, val description: String) {
-    ANIMATED("Dynamic", "Dynamic movement in the background"),
-    STATIC("Static", "Same look, no motion or GPU cost"),
-    OFF("Off", "Flat background color, no background");
+enum class ThemeStyle(val label: String, val description: String) {
+    STANDARD("Standard", "Solid surfaces"),
+    LIQUID_GLASS("Liquid Glass", "Translucent glass bars, sheets and mini player");
 
     companion object {
-        fun fromOrdinalSafe(ordinal: Int): BackgroundStyle = entries.getOrElse(ordinal) { ANIMATED }
+        fun fromOrdinalSafe(ordinal: Int): ThemeStyle = entries.getOrElse(ordinal) { STANDARD }
     }
 }
 
 enum class HapticEngine(val label: String, val description: String) {
     CONTINUOUS("Continuous", "Smooth, always present texture"),
-    TRANSIENT("Transient (Beta)", "Sharp individual taps on each detected beat, still WIP");
+    TRANSIENT("Transient (AI)", "Every drum hit, felt on its own, from AI-separated drums");
 
     companion object {
         fun fromOrdinalSafe(ordinal: Int): HapticEngine = entries.getOrElse(ordinal) { CONTINUOUS }
     }
 }
 
+enum class AudioQuality(val label: String, val detail: String, val maxKbps: Int) {
+    LOW("Low", "Up to 64 kbps · fastest to prepare", 64),
+    NORMAL("Normal", "Up to 128 kbps", 128),
+    HIGH("High", "Up to 160 kbps", 160),
+    MAX("Lossless", "Best available", Int.MAX_VALUE);
+
+    companion object {
+        fun fromOrdinalSafe(ordinal: Int, fallback: AudioQuality): AudioQuality = entries.getOrElse(ordinal) { fallback }
+    }
+}
+
+enum class PlayerTheme(val label: String, val description: String) {
+    ARTWORK("Artwork", "A soft blur of the cover behind the player"),
+    SIMPLE("Simple", "Plain black behind the player");
+
+    companion object {
+        fun fromOrdinalSafe(ordinal: Int): PlayerTheme = entries.getOrElse(ordinal) { ARTWORK }
+    }
+}
+
 data class AppSettingsState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val dynamicColor: Boolean = true,
-    val backgroundStyle: BackgroundStyle = BackgroundStyle.ANIMATED,
+    val themeStyle: ThemeStyle = ThemeStyle.STANDARD,
     val reduceMotion: Boolean = false,
     val hapticStrength: Float = 1f,
     val bassEmphasis: Float = 0.7f,
@@ -47,15 +65,74 @@ data class AppSettingsState(
     val confirmBeforeClearingCache: Boolean = true,
     val confirmBeforeClearingLibrary: Boolean = true,
     val hapticEngine: HapticEngine = HapticEngine.CONTINUOUS,
-    val onboardingCompleted: Boolean = false,
+    val syncedLyrics: Boolean = true,
+    val lyricsBlur: Boolean = true,
+    val audioQualityWifi: AudioQuality = AudioQuality.MAX,
+    val audioQualityMobile: AudioQuality = AudioQuality.NORMAL,
+    val hideVolumeBar: Boolean = false,
+    val hideStatusBarInPlayer: Boolean = false,
+    val playerTheme: PlayerTheme = PlayerTheme.ARTWORK,
+    val progressiveBlur: Boolean = true,
+    val autoUpdates: Boolean = true,
+    val listenBrainzEnabled: Boolean = false,
+    val downloadLikedSongs: Boolean = false,
+    val loudnessNormalization: Boolean = true,
+    val loudnessOffOnSpeaker: Boolean = true,
+    val crossfadeSeconds: Int = 0,
+    val skipSilence: Boolean = false,
+    val downloadQuality: Int = -1,
+    val sleepFadeOut: Boolean = true,
+    val spatialAudio: Boolean = false,
+    val showTotalDuration: Boolean = false,
+    val animatedCover: Boolean = true,
+    val animatedCoverCellular: Boolean = false,
+    val hideLyricsStrip: Boolean = false,
+    val songCacheLimitMb: Int = 0,
+    val showBestPart: Boolean = true,
+    val scrobblePrimaryArtist: Boolean = false,
+    val scrobbleMinSeconds: Int = 30,
+    val scrobbleDelayPercent: Int = 50,
+    val scrobbleMaxDelaySeconds: Int = 240,
+    val listenBrainzToken: String = "",
+    val glassTint: Float = 0.5f,
+    val lyricsFromLrclib: Boolean = true,
+    val lyricsFromYouTubeMusic: Boolean = true,
+    val lyricsFromYouTubeCaptions: Boolean = true,
+    val transientMix: com.sound.to.haptics.haptics.stems.TransientMix = com.sound.to.haptics.haptics.stems.TransientMix(),
+    val appFontLegacy: Boolean = false,
+    val reduceDynamicBlur: Boolean = false,
+    val disableBlendEffects: Boolean = false,
+    val glassPerformance: Boolean = false,
+    val dynamicBackground: Boolean = true,
+    val transientShaping: Int = 0,
+    val fullBleedArtwork: Boolean = true,
+    val fullBleedDetailArtwork: Boolean = false,
+    val hideRecents: Boolean = false,
+    val hideHomeVideos: Boolean = false,
+    val hideTopPicks: Boolean = false,
+    val hideHomeMoods: Boolean = false,
+    val squareVideoThumbnails: Boolean = false,
+    val highPerformanceMode: Boolean = false,
+    val performanceRefreshRate: Float = 0f,
+    val dontRepeatSuggestions: Boolean = false,
+    val showQueueHistory: Boolean = false,
+    val hideSongStatus: Boolean = false,
+    val showNerdStats: Boolean = false,
+    val swipeToPlayNext: Boolean = true,
+    val wifiOnlyDownloads: Boolean = false,
+    val exportDownloads: Boolean = false,
+    val translationLanguage: String = "",
+    val lyricsSourcesOff: Set<String> = emptySet(),
+    val appLanguage: String = "",
+    val signatureApiEnabled: Boolean = false,
+    val signatureApiUrl: String = "",
+    val dolbyAtmos: Boolean = true,
 )
 
 object AppSettings {
-
     private const val PREFS_NAME = "app_settings"
     private const val KEY_THEME_MODE = "theme_mode"
-    private const val KEY_DYNAMIC_COLOR = "dynamic_color"
-    private const val KEY_BACKGROUND_STYLE = "background_style"
+    private const val KEY_THEME_STYLE = "theme_style"
     private const val KEY_REDUCE_MOTION = "reduce_motion"
     private const val KEY_HAPTIC_STRENGTH = "haptic_strength"
     private const val KEY_BASS_EMPHASIS = "bass_emphasis"
@@ -64,7 +141,20 @@ object AppSettings {
     private const val KEY_CONFIRM_CLEAR_CACHE = "confirm_before_clearing_cache"
     private const val KEY_CONFIRM_CLEAR_LIBRARY = "confirm_before_clearing_library"
     private const val KEY_HAPTIC_ENGINE = "haptic_engine"
-    private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+    private const val KEY_LAYER_PREFIX = "transient_layer_v3_"
+    private const val KEY_SYNCED_LYRICS = "synced_lyrics"
+    private const val KEY_LYRICS_BLUR = "lyrics_blur"
+    private const val KEY_QUALITY_WIFI = "audio_quality_wifi"
+    private const val KEY_QUALITY_MOBILE = "audio_quality_mobile"
+    private const val KEY_HIDE_VOLUME = "hide_volume_bar"
+    private const val KEY_HIDE_STATUS = "hide_status_bar_in_player"
+    private const val KEY_PLAYER_THEME = "player_theme"
+    private const val KEY_PROGRESSIVE_BLUR = "progressive_blur"
+    private const val KEY_AUTO_UPDATES = "auto_updates"
+    private const val KEY_GLASS_TINT = "glass_tint"
+    private const val KEY_LYRICS_LRCLIB = "lyrics_lrclib"
+    private const val KEY_LYRICS_YTM = "lyrics_youtube_music"
+    private const val KEY_LYRICS_CAPTIONS = "lyrics_youtube_captions"
 
     private lateinit var prefs: SharedPreferences
     private var initialized = false
@@ -77,8 +167,7 @@ object AppSettings {
         prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         _state.value = AppSettingsState(
             themeMode = ThemeMode.fromOrdinalSafe(prefs.getInt(KEY_THEME_MODE, ThemeMode.SYSTEM.ordinal)),
-            dynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, true),
-            backgroundStyle = BackgroundStyle.fromOrdinalSafe(prefs.getInt(KEY_BACKGROUND_STYLE, BackgroundStyle.ANIMATED.ordinal)),
+            themeStyle = ThemeStyle.fromOrdinalSafe(prefs.getInt(KEY_THEME_STYLE, ThemeStyle.STANDARD.ordinal)),
             reduceMotion = prefs.getBoolean(KEY_REDUCE_MOTION, false),
             hapticStrength = prefs.getFloat(KEY_HAPTIC_STRENGTH, 1f),
             bassEmphasis = prefs.getFloat(KEY_BASS_EMPHASIS, 0.7f),
@@ -87,7 +176,70 @@ object AppSettings {
             confirmBeforeClearingCache = prefs.getBoolean(KEY_CONFIRM_CLEAR_CACHE, true),
             confirmBeforeClearingLibrary = prefs.getBoolean(KEY_CONFIRM_CLEAR_LIBRARY, true),
             hapticEngine = HapticEngine.fromOrdinalSafe(prefs.getInt(KEY_HAPTIC_ENGINE, HapticEngine.CONTINUOUS.ordinal)),
-            onboardingCompleted = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false),
+            syncedLyrics = prefs.getBoolean(KEY_SYNCED_LYRICS, true),
+            lyricsBlur = prefs.getBoolean(KEY_LYRICS_BLUR, true),
+            audioQualityWifi = AudioQuality.fromOrdinalSafe(prefs.getInt(KEY_QUALITY_WIFI, AudioQuality.MAX.ordinal), AudioQuality.MAX),
+            audioQualityMobile = AudioQuality.fromOrdinalSafe(prefs.getInt(KEY_QUALITY_MOBILE, AudioQuality.NORMAL.ordinal), AudioQuality.NORMAL),
+            hideVolumeBar = prefs.getBoolean(KEY_HIDE_VOLUME, false),
+            hideStatusBarInPlayer = prefs.getBoolean(KEY_HIDE_STATUS, false),
+            playerTheme = PlayerTheme.fromOrdinalSafe(prefs.getInt(KEY_PLAYER_THEME, PlayerTheme.ARTWORK.ordinal)),
+            progressiveBlur = prefs.getBoolean(KEY_PROGRESSIVE_BLUR, true),
+            autoUpdates = prefs.getBoolean(KEY_AUTO_UPDATES, true),
+            listenBrainzEnabled = prefs.getBoolean("listenbrainz_enabled", false),
+            downloadLikedSongs = prefs.getBoolean("download_liked_songs", false),
+            loudnessNormalization = prefs.getBoolean("loudness_normalization", true),
+            loudnessOffOnSpeaker = prefs.getBoolean("loudness_off_on_speaker", true),
+            crossfadeSeconds = prefs.getInt("crossfade_seconds", 0),
+            skipSilence = prefs.getBoolean("skip_silence", false),
+            downloadQuality = prefs.getInt("download_quality", -1),
+            sleepFadeOut = prefs.getBoolean("sleep_fade_out", true),
+            spatialAudio = prefs.getBoolean("spatial_audio", false),
+            showTotalDuration = prefs.getBoolean("show_total_duration", false),
+            animatedCover = prefs.getBoolean("animated_cover", true),
+            animatedCoverCellular = prefs.getBoolean("animated_cover_cellular", false),
+            hideLyricsStrip = prefs.getBoolean("hide_lyrics_strip", false),
+            songCacheLimitMb = prefs.getInt("song_cache_limit_mb", 0),
+            showBestPart = prefs.getBoolean("show_best_part", true),
+            scrobblePrimaryArtist = prefs.getBoolean("scrobble_primary_artist", false),
+            scrobbleMinSeconds = prefs.getInt("scrobble_min_seconds", 30),
+            scrobbleDelayPercent = prefs.getInt("scrobble_delay_percent", 50),
+            scrobbleMaxDelaySeconds = prefs.getInt("scrobble_max_delay_seconds", 240),
+            listenBrainzToken = prefs.getString("listenbrainz_token", "").orEmpty(),
+            glassTint = prefs.getFloat(KEY_GLASS_TINT, 0.5f),
+            lyricsFromLrclib = prefs.getBoolean(KEY_LYRICS_LRCLIB, true),
+            lyricsFromYouTubeMusic = prefs.getBoolean(KEY_LYRICS_YTM, true),
+            lyricsFromYouTubeCaptions = prefs.getBoolean(KEY_LYRICS_CAPTIONS, true),
+            transientMix = com.sound.to.haptics.haptics.stems.HapticLayer.entries.fold(com.sound.to.haptics.haptics.stems.TransientMix()) { m, layer ->
+                m.with(layer, prefs.getFloat(KEY_LAYER_PREFIX + layer.name.lowercase(), m[layer]))
+            },
+            appFontLegacy = prefs.getBoolean("app_font_legacy", false),
+            reduceDynamicBlur = prefs.getBoolean("reduce_dynamic_blur", false),
+            disableBlendEffects = prefs.getBoolean("disable_blend_effects", false),
+            glassPerformance = prefs.getBoolean("glass_performance", false),
+            dynamicBackground = prefs.getBoolean("dynamic_background", true),
+            transientShaping = prefs.getInt("transient_shaping", 0),
+            fullBleedArtwork = prefs.getBoolean("full_bleed_artwork", true),
+            fullBleedDetailArtwork = prefs.getBoolean("full_bleed_detail_artwork", false),
+            hideRecents = prefs.getBoolean("hide_recents", false),
+            hideHomeVideos = prefs.getBoolean("hide_home_videos", false),
+            hideTopPicks = prefs.getBoolean("hide_top_picks", false),
+            hideHomeMoods = prefs.getBoolean("hide_home_moods", false),
+            squareVideoThumbnails = prefs.getBoolean("square_video_thumbnails", false),
+            highPerformanceMode = prefs.getBoolean("high_performance_mode", false),
+            performanceRefreshRate = prefs.getFloat("performance_refresh_rate", 0f),
+            dontRepeatSuggestions = prefs.getBoolean("dont_repeat_suggestions", false),
+            showQueueHistory = prefs.getBoolean("show_queue_history", false),
+            hideSongStatus = prefs.getBoolean("hide_song_status", false),
+            showNerdStats = prefs.getBoolean("show_nerd_stats", false),
+            swipeToPlayNext = prefs.getBoolean("swipe_to_play_next", true),
+            wifiOnlyDownloads = prefs.getBoolean("wifi_only_downloads", false),
+            exportDownloads = prefs.getBoolean("export_downloads", false),
+            translationLanguage = prefs.getString("translation_language", "").orEmpty(),
+            lyricsSourcesOff = prefs.getStringSet("lyrics_sources_off", emptySet()).orEmpty().toSet(),
+            appLanguage = prefs.getString("app_language", "").orEmpty(),
+            signatureApiEnabled = prefs.getBoolean("signature_api_enabled", false),
+            signatureApiUrl = prefs.getString("signature_api_url", "").orEmpty(),
+            dolbyAtmos = prefs.getBoolean("dolby_atmos", true),
         )
         initialized = true
     }
@@ -97,14 +249,9 @@ object AppSettings {
         if (initialized) prefs.edit().putInt(KEY_THEME_MODE, mode.ordinal).apply()
     }
 
-    fun setDynamicColor(enabled: Boolean) {
-        _state.value = _state.value.copy(dynamicColor = enabled)
-        if (initialized) prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
-    }
-
-    fun setBackgroundStyle(style: BackgroundStyle) {
-        _state.value = _state.value.copy(backgroundStyle = style)
-        if (initialized) prefs.edit().putInt(KEY_BACKGROUND_STYLE, style.ordinal).apply()
+    fun setThemeStyle(style: ThemeStyle) {
+        _state.value = _state.value.copy(themeStyle = style)
+        if (initialized) prefs.edit().putInt(KEY_THEME_STYLE, style.ordinal).apply()
     }
 
     fun setReduceMotion(enabled: Boolean) {
@@ -150,22 +297,129 @@ object AppSettings {
         if (initialized) prefs.edit().putInt(KEY_HAPTIC_ENGINE, engine.ordinal).apply()
     }
 
-    fun completeOnboarding() {
-        _state.value = _state.value.copy(onboardingCompleted = true)
-        if (initialized) prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, true).apply()
+    fun setTransientLayer(layer: com.sound.to.haptics.haptics.stems.HapticLayer, value: Float) {
+        _state.value = _state.value.copy(transientMix = _state.value.transientMix.with(layer, value))
+        if (initialized) prefs.edit().putFloat(KEY_LAYER_PREFIX + layer.name.lowercase(), _state.value.transientMix[layer]).apply()
     }
 
-    fun reopenOnboarding() {
-        _state.value = _state.value.copy(onboardingCompleted = false)
-        if (initialized) prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, false).apply()
+    fun setSyncedLyrics(enabled: Boolean) {
+        _state.value = _state.value.copy(syncedLyrics = enabled)
+        if (initialized) prefs.edit().putBoolean(KEY_SYNCED_LYRICS, enabled).apply()
+    }
+
+    fun setLyricsBlur(enabled: Boolean) {
+        _state.value = _state.value.copy(lyricsBlur = enabled)
+        if (initialized) prefs.edit().putBoolean(KEY_LYRICS_BLUR, enabled).apply()
+    }
+
+    private fun update(key: String, value: Any, change: (AppSettingsState) -> AppSettingsState) {
+        _state.value = change(_state.value)
+        if (!initialized) return
+        prefs.edit().apply {
+            when (value) {
+                is Boolean -> putBoolean(key, value)
+                is Int -> putInt(key, value)
+                is Float -> putFloat(key, value)
+                is String -> putString(key, value)
+                is Set<*> -> putStringSet(key, value.filterIsInstance<String>().toSet())
+            }
+        }.apply()
+    }
+
+    fun setAudioQualityWifi(q: AudioQuality) = update(KEY_QUALITY_WIFI, q.ordinal) { it.copy(audioQualityWifi = q) }
+    fun setAudioQualityMobile(q: AudioQuality) = update(KEY_QUALITY_MOBILE, q.ordinal) { it.copy(audioQualityMobile = q) }
+    fun setHideVolumeBar(v: Boolean) = update(KEY_HIDE_VOLUME, v) { it.copy(hideVolumeBar = v) }
+    fun setHideStatusBarInPlayer(v: Boolean) = update(KEY_HIDE_STATUS, v) { it.copy(hideStatusBarInPlayer = v) }
+    fun setPlayerTheme(t: PlayerTheme) = update(KEY_PLAYER_THEME, t.ordinal) { it.copy(playerTheme = t) }
+    fun setProgressiveBlur(v: Boolean) = update(KEY_PROGRESSIVE_BLUR, v) { it.copy(progressiveBlur = v) }
+    fun setAutoUpdates(v: Boolean) = update(KEY_AUTO_UPDATES, v) { it.copy(autoUpdates = v) }
+    fun setListenBrainzEnabled(v: Boolean) = update("listenbrainz_enabled", v) { it.copy(listenBrainzEnabled = v) }
+    fun setDownloadLikedSongs(v: Boolean) = update("download_liked_songs", v) { it.copy(downloadLikedSongs = v) }
+    fun setLoudnessNormalization(v: Boolean) = update("loudness_normalization", v) { it.copy(loudnessNormalization = v) }
+    fun setLoudnessOffOnSpeaker(v: Boolean) = update("loudness_off_on_speaker", v) { it.copy(loudnessOffOnSpeaker = v) }
+    fun setCrossfadeSeconds(v: Int) = update("crossfade_seconds", v) { it.copy(crossfadeSeconds = v) }
+    fun setSkipSilence(v: Boolean) = update("skip_silence", v) { it.copy(skipSilence = v) }
+    fun setDownloadQuality(v: Int) = update("download_quality", v) { it.copy(downloadQuality = v) }
+    fun setSleepFadeOut(v: Boolean) = update("sleep_fade_out", v) { it.copy(sleepFadeOut = v) }
+    fun setSpatialAudio(v: Boolean) = update("spatial_audio", v) { it.copy(spatialAudio = v) }
+    fun setShowTotalDuration(v: Boolean) = update("show_total_duration", v) { it.copy(showTotalDuration = v) }
+    fun setAnimatedCover(v: Boolean) = update("animated_cover", v) { it.copy(animatedCover = v) }
+    fun setAnimatedCoverCellular(v: Boolean) = update("animated_cover_cellular", v) { it.copy(animatedCoverCellular = v) }
+    fun setHideLyricsStrip(v: Boolean) = update("hide_lyrics_strip", v) { it.copy(hideLyricsStrip = v) }
+    fun setSongCacheLimitMb(v: Int) = update("song_cache_limit_mb", v) { it.copy(songCacheLimitMb = v) }
+    fun setShowBestPart(v: Boolean) = update("show_best_part", v) { it.copy(showBestPart = v) }
+    fun setScrobblePrimaryArtist(v: Boolean) = update("scrobble_primary_artist", v) { it.copy(scrobblePrimaryArtist = v) }
+    fun setScrobbleMinSeconds(v: Int) = update("scrobble_min_seconds", v) { it.copy(scrobbleMinSeconds = v) }
+    fun setScrobbleDelayPercent(v: Int) = update("scrobble_delay_percent", v) { it.copy(scrobbleDelayPercent = v) }
+    fun setScrobbleMaxDelaySeconds(v: Int) = update("scrobble_max_delay_seconds", v) { it.copy(scrobbleMaxDelaySeconds = v) }
+    fun setListenBrainzToken(v: String) = update("listenbrainz_token", v.trim()) { it.copy(listenBrainzToken = v.trim()) }
+    fun setGlassTint(v: Float) = update(KEY_GLASS_TINT, v.coerceIn(0f, 1f)) { it.copy(glassTint = v.coerceIn(0f, 1f)) }
+    fun setLyricsFromLrclib(v: Boolean) = update(KEY_LYRICS_LRCLIB, v) { it.copy(lyricsFromLrclib = v) }
+    fun setLyricsFromYouTubeMusic(v: Boolean) = update(KEY_LYRICS_YTM, v) { it.copy(lyricsFromYouTubeMusic = v) }
+    fun setLyricsFromYouTubeCaptions(v: Boolean) = update(KEY_LYRICS_CAPTIONS, v) { it.copy(lyricsFromYouTubeCaptions = v) }
+
+    fun setAppFontLegacy(v: Boolean) = update("app_font_legacy", v) { it.copy(appFontLegacy = v) }
+    fun setDisableBlendEffects(v: Boolean) = update("disable_blend_effects", v) { it.copy(disableBlendEffects = v) }
+    fun setGlassPerformance(v: Boolean) = update("glass_performance", v) { it.copy(glassPerformance = v) }
+    fun setDynamicBackground(v: Boolean) = update("dynamic_background", v) { it.copy(dynamicBackground = v) }
+    fun setTransientShaping(v: Int) = update("transient_shaping", v) { it.copy(transientShaping = v) }
+    fun setFullBleedArtwork(v: Boolean) = update("full_bleed_artwork", v) { it.copy(fullBleedArtwork = v) }
+    fun setFullBleedDetailArtwork(v: Boolean) = update("full_bleed_detail_artwork", v) { it.copy(fullBleedDetailArtwork = v) }
+    fun setHideRecents(v: Boolean) = update("hide_recents", v) { it.copy(hideRecents = v) }
+    fun setHideHomeVideos(v: Boolean) = update("hide_home_videos", v) { it.copy(hideHomeVideos = v) }
+    fun setHideTopPicks(v: Boolean) = update("hide_top_picks", v) { it.copy(hideTopPicks = v) }
+    fun setHideHomeMoods(v: Boolean) = update("hide_home_moods", v) { it.copy(hideHomeMoods = v) }
+    fun setSquareVideoThumbnails(v: Boolean) = update("square_video_thumbnails", v) { it.copy(squareVideoThumbnails = v) }
+    fun setPerformanceRefreshRate(v: Float) = update("performance_refresh_rate", v) { it.copy(performanceRefreshRate = v) }
+    fun setDontRepeatSuggestions(v: Boolean) = update("dont_repeat_suggestions", v) { it.copy(dontRepeatSuggestions = v) }
+    fun setShowQueueHistory(v: Boolean) = update("show_queue_history", v) { it.copy(showQueueHistory = v) }
+    fun setHideSongStatus(v: Boolean) = update("hide_song_status", v) { it.copy(hideSongStatus = v) }
+    fun setShowNerdStats(v: Boolean) = update("show_nerd_stats", v) { it.copy(showNerdStats = v) }
+    fun setSwipeToPlayNext(v: Boolean) = update("swipe_to_play_next", v) { it.copy(swipeToPlayNext = v) }
+    fun setWifiOnlyDownloads(v: Boolean) = update("wifi_only_downloads", v) { it.copy(wifiOnlyDownloads = v) }
+    fun setExportDownloads(v: Boolean) = update("export_downloads", v) { it.copy(exportDownloads = v) }
+    fun setTranslationLanguage(v: String) = update("translation_language", v) { it.copy(translationLanguage = v) }
+    fun setAppLanguage(v: String) = update("app_language", v) { it.copy(appLanguage = v) }
+    fun setSignatureApiEnabled(v: Boolean) = update("signature_api_enabled", v) { it.copy(signatureApiEnabled = v) }
+    fun setSignatureApiUrl(v: String) = update("signature_api_url", v) { it.copy(signatureApiUrl = v) }
+    fun setDolbyAtmos(v: Boolean) = update("dolby_atmos", v) { it.copy(dolbyAtmos = v) }
+    fun setLyricsSourcesOff(v: Set<String>) = update("lyrics_sources_off", v) { it.copy(lyricsSourcesOff = v) }
+    fun setReduceDynamicBlur(v: Boolean) {
+        update("reduce_dynamic_blur", v) { it.copy(reduceDynamicBlur = v) }
+        if (v) update("high_performance_mode", false) { it.copy(highPerformanceMode = false) }
+    }
+    fun setHighPerformanceMode(v: Boolean) {
+        update("high_performance_mode", v) { it.copy(highPerformanceMode = v) }
+        if (v) {
+            update("reduce_dynamic_blur", false) { it.copy(reduceDynamicBlur = false) }
+            setReduceMotion(false)
+        }
+    }
+
+    fun exportValues(): Map<String, Any?> = if (initialized) prefs.all.toMap() else emptyMap()
+
+    fun importValues(context: Context, values: Map<String, Any?>) {
+        if (!initialized) init(context)
+        prefs.edit().apply {
+            clear()
+            values.forEach { (k, v) ->
+                when (v) {
+                    is Boolean -> putBoolean(k, v)
+                    is Int -> putInt(k, v)
+                    is Long -> putLong(k, v)
+                    is Float -> putFloat(k, v)
+                    is String -> putString(k, v)
+                    is Set<*> -> putStringSet(k, v.filterIsInstance<String>().toSet())
+                }
+            }
+        }.commit()
+        initialized = false
+        init(context)
     }
 
     fun resetToDefaults() {
-        val completed = _state.value.onboardingCompleted
-        _state.value = AppSettingsState(onboardingCompleted = completed)
-        if (initialized) {
-            prefs.edit().clear().putBoolean(KEY_ONBOARDING_COMPLETED, completed).apply()
-        }
+        _state.value = AppSettingsState()
+        if (initialized) prefs.edit().clear().apply()
     }
 }
 

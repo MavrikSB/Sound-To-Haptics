@@ -64,10 +64,6 @@ class SystemAudioCaptureRecorder {
         initialOffsetMs: Long = 0L,
     ): Boolean {
         if (_isCapturing.value) return false
-        if (mediaProjection == null) {
-            CaptureDiagnostics.failure("MediaProjection was null when AudioRecord was requested.")
-            return false
-        }
 
         val captureConfig = try {
             AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
@@ -85,7 +81,7 @@ class SystemAudioCaptureRecorder {
         if (selected == null) {
             CaptureDiagnostics.failure(
                 "AudioRecord could not initialize at 48/44.1/32 kHz with mono or stereo playback capture. " +
-                    "Spotify may be denying playback capture or another recorder is active."
+                    "The playing app may be denying playback capture or another recorder is active."
             )
             return false
         }

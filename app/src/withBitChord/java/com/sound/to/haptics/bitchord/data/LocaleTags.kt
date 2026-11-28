@@ -1,4 +1,4 @@
-﻿package com.sound.to.haptics.bitchord.data
+package com.sound.to.haptics.bitchord.data
 
 import java.util.Locale
 
@@ -12,7 +12,6 @@ object LocaleTags {
         val tag = raw?.trim()?.replace('_', '-')?.takeIf { it.isNotBlank() } ?: return "en"
         val lower = tag.lowercase(Locale.ROOT)
         if (lower.startsWith("zh")) {
-
             if ("hant" in lower) return ZH_HANT
             if ("hans" in lower) return ZH_HANS
 

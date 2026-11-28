@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_bg_light">#F2F2F7</color>
+    <color name="ic_launcher_bg_midnight">#000000</color>
+    <color name="ic_launcher_bg_mono">#1C1C1E</color>
+    <color name="ic_launcher_bg_silver">#2C2C2E</color>
+    <color name="ic_launcher_bg_cyan">#0B1418</color>
+    <color name="ic_launcher_bg_violet">#120D1C</color>
+</resources>

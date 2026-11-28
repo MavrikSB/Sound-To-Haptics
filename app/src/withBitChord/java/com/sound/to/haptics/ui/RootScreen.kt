@@ -43,21 +43,31 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import com.sound.to.haptics.ui.liquid.LocalAppBackdrop
+import com.sound.to.haptics.ui.apple.GlassOverlayHost
+import androidx.compose.ui.Alignment
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import com.sound.to.haptics.settings.ThemeStyle
+import com.sound.to.haptics.ui.components.AppChrome
+import com.sound.to.haptics.ui.components.LocalBottomChromeInset
+import com.sound.to.haptics.ui.components.GlassTab
+import com.sound.to.haptics.ui.components.GlassTabBar
+import com.sound.to.haptics.ui.components.glassTabBarSpace
+import com.sound.to.haptics.ui.liquid.backdrop.backdrops.layerBackdrop
+import com.sound.to.haptics.ui.liquid.backdrop.backdrops.rememberLayerBackdrop
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sound.to.haptics.BuildConfig
 import com.sound.to.haptics.MainViewModel
 import com.sound.to.haptics.debug.DebugToolsScreen
 import com.sound.to.haptics.debug.DebugToolsViewModel
 import com.sound.to.haptics.settings.AppSettings
-import com.sound.to.haptics.settings.BackgroundStyle
 import com.sound.to.haptics.bitchord.BitChordViewModel
 import com.sound.to.haptics.ui.icons.BitChordLogo
 import com.sound.to.haptics.ui.motion.reducedMotionTransition
 import com.sound.to.haptics.ui.motion.sharedAxisXTransition
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlin.math.sin
 
 private data class BottomTab(val label: String, val debugOnly: Boolean = false)
 
@@ -73,12 +83,9 @@ private const val SETTINGS_TAB_INDEX = 2
 
 @Composable
 fun RootScreen() {
-
     var selectedTab by rememberSaveable("navigation_functional_v3") { mutableIntStateOf(OFFLINE_TAB_INDEX) }
     val tabStack = remember { mutableStateListOf(selectedTab) }
     var navForward by remember { mutableStateOf(true) }
-    var showStartup by rememberSaveable { mutableStateOf(true) }
-    var showOnboarding by rememberSaveable { mutableStateOf(!AppSettings.state.value.onboardingCompleted) }
     val scope = rememberCoroutineScope()
     val backProgress = remember { Animatable(0f) }
 
@@ -92,9 +99,12 @@ fun RootScreen() {
 
     val offlineViewModel: MainViewModel = viewModel()
     val bitChordViewModel: BitChordViewModel = viewModel()
-    val debugViewModel: DebugToolsViewModel = viewModel()
+    var debugOpened by rememberSaveable { mutableStateOf(false) }
+    val onDebugTab = bottomTabs.getOrNull(selectedTab)?.debugOnly == true
+    LaunchedEffect(onDebugTab) { if (onDebugTab) debugOpened = true }
+    val debugViewModel: DebugToolsViewModel? = if (debugOpened || onDebugTab) viewModel() else null
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val bitChordState by bitChordViewModel.uiState.collectAsState()
-    val featureFlags by debugViewModel.featureFlags.collectAsState()
     val appSettings by AppSettings.state.collectAsState()
     var interactionToken by remember { mutableIntStateOf(0) }
 
@@ -129,11 +139,18 @@ fun RootScreen() {
     val backScale = 1f - backProgress.value * 0.05f
     val backTranslation = backProgress.value * 48f
 
-    LaunchedEffect(Unit) {
-        if (!featureFlags.bypassBootAnimation) delay(1450)
-        showStartup = false
+    com.sound.to.haptics.ui.settings.ApplyPerformanceMode(appSettings.highPerformanceMode, appSettings.performanceRefreshRate)
+    androidx.compose.runtime.SideEffect {
+        com.sound.to.haptics.ui.liquid.backdrop.effects.glassPerformanceMode.value = appSettings.glassPerformance
     }
-
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val playingArtwork = bitChordState.connection.currentItem?.thumbnailUrl
+    val historyArtwork = bitChordState.browse.recentlyPlayed.firstOrNull()?.thumbnailUrl
+    LaunchedEffect(playingArtwork) { AmbientColors.update(context, playingArtwork) }
+    LaunchedEffect(historyArtwork) {
+        AmbientColors.init(context)
+        if (AmbientColors.colors.value.isEmpty()) AmbientColors.update(context, historyArtwork)
+    }
     CompositionLocalProvider(LocalAmbientInteraction provides { interactionToken++ }) {
         val ambientInteraction = LocalAmbientInteraction.current
         Box(
@@ -142,107 +159,83 @@ fun RootScreen() {
 
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            if (featureFlags.dynamicBackground && appSettings.backgroundStyle != BackgroundStyle.OFF) {
-                DriftingBackground(
-                    energy = if (bitChordState.connection.isPlaying) {
-                        0.64f + 0.36f * abs(sin(bitChordState.connection.positionMs / 145f))
-                    } else 0.08f,
-                    interactionToken = interactionToken,
-                    lowFx = featureFlags.simulateLowEndGpu,
-                    frozen = appSettings.backgroundStyle == BackgroundStyle.STATIC || appSettings.reduceMotion,
-                    modifier = Modifier.fillMaxSize(),
-                )
+            val liquidGlass = appSettings.themeStyle == ThemeStyle.LIQUID_GLASS
+            val hideBar = AppChrome.playerExpanded
+            val tabContent: @Composable (Int) -> Unit = { tab ->
+                when (tab) {
+                    OFFLINE_TAB_INDEX -> HapticStudioScreen(offlineViewModel)
+                    BITCHORD_TAB_INDEX -> BitChordScreen(bitChordViewModel)
+                    SETTINGS_TAB_INDEX -> SettingsScreen(
+                        onClearHapticCache = { com.sound.to.haptics.haptics.TrackHapticCache(appContext).clearAll() },
+                        onClearLibrary = offlineViewModel::clearLibrary,
+                        account = SettingsAccount(
+                            signedIn = bitChordState.connection.isSignedIn,
+                            name = bitChordState.connection.accountName,
+                            email = bitChordState.connection.accountEmail,
+                            avatarUrl = bitChordState.connection.accountAvatar,
+                        ),
+                        channelName = bitChordState.connection.accountName,
+                        onLoadChannels = bitChordViewModel::accountChannels,
+                        onSwitchChannel = bitChordViewModel::switchChannel,
+                        onSignIn = { navigateTo(BITCHORD_TAB_INDEX); bitChordViewModel.beginLogin() },
+                        onSignOut = bitChordViewModel::signOut,
+                        audioSessionId = bitChordViewModel::audioSessionId,
+                    )
+                    else -> debugViewModel?.let { DebugToolsScreen(it) }
+                }
             }
-            Scaffold(
-                containerColor = Color.Transparent,
-                bottomBar = {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                        bottomTabs.forEachIndexed { index, tab ->
-                            val selected = selectedTab == index
-                            val iconScale by animateFloatAsState(
-                                targetValue = if (appSettings.reduceMotion) 1f else if (selected) 1.14f else 1f,
-                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-                                label = "BottomNavIconScale",
-                            )
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { ambientInteraction(); navigateTo(index) },
-                                icon = {
-                                    Box(Modifier.scale(iconScale)) {
-                                        when {
-                                            tab.debugOnly -> Icon(Icons.Rounded.BugReport, contentDescription = tab.label)
-                                            index == BITCHORD_TAB_INDEX -> BitChordLogo(
-                                                modifier = Modifier.size(24.dp),
-                                                tint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                waveTint = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                                            )
-                                            index == SETTINGS_TAB_INDEX -> Icon(Icons.Rounded.Settings, contentDescription = tab.label)
-                                            else -> Icon(Icons.Rounded.GraphicEq, contentDescription = tab.label)
-                                        }
-                                    }
-                                },
-                                label = { Text(tab.label) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                ),
-                            )
-                        }
-                    }
-                },
-            ) { padding ->
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .graphicsLayer {
-                            scaleX = backScale
-                            scaleY = backScale
-                            translationX = backTranslation
-                        },
-                ) {
-                    AnimatedContent(
-                        targetState = selectedTab,
-                        transitionSpec = {
-                            if (appSettings.reduceMotion) reducedMotionTransition()
-                            else sharedAxisXTransition(forward = navForward)
-                        },
-                        label = "TabTransition",
-                    ) { tab ->
-                        when (tab) {
-                            OFFLINE_TAB_INDEX -> HapticStudioScreen(offlineViewModel)
-                            BITCHORD_TAB_INDEX -> BitChordScreen(bitChordViewModel)
-                            SETTINGS_TAB_INDEX -> SettingsScreen(
-                                onClearHapticCache = debugViewModel::clearBitChordHapticCache,
-                                onClearLibrary = offlineViewModel::clearLibrary,
-                                onOpenTutorial = {
-                                    AppSettings.reopenOnboarding()
-                                    showOnboarding = true
-                                },
-                            )
-                            else -> DebugToolsScreen(debugViewModel)
+            val animatedTabs: @Composable (Modifier, @Composable (Int) -> Unit) -> Unit = { modifier, wrap ->
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        if (appSettings.reduceMotion) reducedMotionTransition()
+                        else sharedAxisXTransition(forward = navForward)
+                    },
+                    label = "TabTransition",
+                    modifier = modifier.graphicsLayer {
+                        scaleX = backScale
+                        scaleY = backScale
+                        translationX = backTranslation
+                    },
+                ) { tab -> wrap(tab) }
+            }
+            val rootBackdrop = rememberLayerBackdrop()
+            val barSpace = glassTabBarSpace()
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().layerBackdrop(rootBackdrop)) {
+                    AmbientBackground(level = if (selectedTab == SETTINGS_TAB_INDEX) 0.3f else 0f, modifier = Modifier.matchParentSize())
+                    animatedTabs(Modifier.fillMaxSize()) { tab ->
+                        CompositionLocalProvider(LocalBottomChromeInset provides if (hideBar) 0.dp else barSpace) {
+                            tabContent(tab)
                         }
                     }
                 }
+                AnimatedVisibility(
+                    visible = !hideBar,
+                    enter = slideInVertically { it } + fadeIn(),
+                    exit = slideOutVertically { it } + fadeOut(),
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                ) {
+                    GlassTabBar(
+                        tabs = bottomTabs.mapIndexed { index, tab ->
+                            GlassTab(tab.label) { tint, _ ->
+                                when {
+                                    tab.debugOnly -> Icon(Icons.Rounded.BugReport, contentDescription = tab.label, tint = tint)
+                                    index == BITCHORD_TAB_INDEX -> BitChordLogo(modifier = Modifier.size(24.dp), tint = tint)
+                                    index == SETTINGS_TAB_INDEX -> Icon(Icons.Rounded.Settings, contentDescription = tab.label, tint = tint)
+                                    else -> Icon(Icons.Rounded.GraphicEq, contentDescription = tab.label, tint = tint)
+                                }
+                            }
+                        },
+                        selectedIndex = selectedTab,
+                        onSelect = { index -> ambientInteraction(); navigateTo(index) },
+                        backdrop = rootBackdrop,
+                    )
+                }
+                CompositionLocalProvider(LocalAppBackdrop provides rootBackdrop) { GlassOverlayHost() }
             }
 
-            AnimatedVisibility(
-                visible = showStartup && !featureFlags.bypassBootAnimation,
-                enter = if (appSettings.reduceMotion) fadeIn(tween(1)) else fadeIn(tween(180)),
-                exit = if (appSettings.reduceMotion) fadeOut(tween(1)) else fadeOut(tween(420)),
-            ) { StartupScreen() }
-            AnimatedVisibility(
-                visible = showOnboarding && !showStartup,
-                enter = if (appSettings.reduceMotion) fadeIn(tween(1)) else fadeIn(tween(220)),
-                exit = if (appSettings.reduceMotion) fadeOut(tween(1)) else fadeOut(tween(180)),
-            ) {
-                OnboardingScreen(onFinished = { showOnboarding = false })
-            }
-
-            if (BuildConfig.DEBUG) {
+            if (BuildConfig.DEBUG && debugViewModel != null) {
                 val wireframe by debugViewModel.wireframeBounds.collectAsState()
                 val grid by debugViewModel.alignmentGrid.collectAsState()
                 val margins by debugViewModel.marginPaddingOverlay.collectAsState()

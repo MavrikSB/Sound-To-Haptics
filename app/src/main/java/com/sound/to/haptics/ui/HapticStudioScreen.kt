@@ -1,121 +1,103 @@
 package com.sound.to.haptics.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Circle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Waves
-import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.draw.blur
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
+import com.sound.to.haptics.ui.theme.LocalLiquidGlass
+import com.sound.to.haptics.ui.liquid.backdrop.backdrops.rememberLayerBackdrop
+import com.sound.to.haptics.ui.liquid.backdrop.backdrops.layerBackdrop
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.foundation.layout.RowScope
+import com.sound.to.haptics.ui.apple.formatTime
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sound.to.haptics.ConversionStage
@@ -123,1035 +105,693 @@ import com.sound.to.haptics.MainViewModel
 import com.sound.to.haptics.UiState
 import com.sound.to.haptics.library.HapticSong
 import com.sound.to.haptics.settings.PlaybackActivity
-import com.sound.to.haptics.ui.components.AnimatedIcon
-import com.sound.to.haptics.ui.components.RollingNumber
-import com.sound.to.haptics.ui.components.StaggeredEntrance
-import com.sound.to.haptics.ui.motion.EmphasizedAccelerate
-import com.sound.to.haptics.ui.motion.EmphasizedDecelerate
-import com.sound.to.haptics.ui.motion.PressSpring
-import com.sound.to.haptics.ui.motion.containerTransformTransition
-import com.sound.to.haptics.ui.motion.fadeThroughTransition
-import com.sound.to.haptics.ui.motion.scaleDurationMs
-import com.sound.to.haptics.ui.motion.verticalSettleTransition
-import com.sound.to.haptics.ui.theme.Spacing
-import kotlinx.coroutines.launch
-import java.util.Locale
-import kotlin.math.sin
+import com.sound.to.haptics.ui.apple.AmbientArtBackdrop
+import com.sound.to.haptics.ui.components.LocalBottomChromeInset
+import com.sound.to.haptics.ui.apple.AppleAlert
+import com.sound.to.haptics.ui.apple.AppleDivider
+import com.sound.to.haptics.ui.apple.AppleGroup
+import com.sound.to.haptics.ui.apple.AppleLargeTitle
+import com.sound.to.haptics.ui.apple.ApplePillButton
+import com.sound.to.haptics.ui.apple.AppleRow
+import com.sound.to.haptics.ui.apple.AppleScrubber
+import com.sound.to.haptics.ui.apple.AppleSheet
+import androidx.compose.material.icons.rounded.Close
+import com.sound.to.haptics.ui.apple.PullDownToTuck
+import com.sound.to.haptics.ui.apple.glassCard
+import com.sound.to.haptics.ui.motion.playerSheetSource
+import com.sound.to.haptics.ui.motion.playerSheetTarget
+import com.sound.to.haptics.ui.apple.AppleFloatingBar
+import com.sound.to.haptics.ui.apple.AppleSliderRow
+import com.sound.to.haptics.ui.apple.AppleToggleRow
+import com.sound.to.haptics.ui.apple.CircleGlyphButton
+import com.sound.to.haptics.ui.apple.GeneratedArtwork
+import com.sound.to.haptics.ui.apple.PlayerGrabber
+import com.sound.to.haptics.ui.apple.TransportButton
+import com.sound.to.haptics.ui.apple.VolumeRow
+import com.sound.to.haptics.ui.components.AppChrome
+import com.sound.to.haptics.ui.theme.GlassAccentRed
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HapticStudioScreen(viewModel: MainViewModel) {
     val uiState by viewModel.uiState.collectAsState()
     val librarySongs by viewModel.librarySongs.collectAsState()
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var showSheet by remember { mutableStateOf(false) }
-    val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-    val cs = MaterialTheme.colorScheme
 
     val pickAudioLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.GetContent(),
     ) { uri -> uri?.let { viewModel.onFileSelected(it) } }
 
     DisposableEffect(uiState.playerState.isPlaying) {
         PlaybackActivity.setPlaying(uiState.playerState.isPlaying)
         onDispose { PlaybackActivity.setPlaying(false) }
     }
+    val actual = uiState.conversionStage.screen()
+    val tucked = offlineTucked && (actual == OfflineScreen.PLAYER || actual == OfflineScreen.CONVERTING)
+    LaunchedEffect(actual) { if (actual == OfflineScreen.HOME || actual == OfflineScreen.ERROR) offlineTucked = false }
+    val fullScreen = actual != OfflineScreen.HOME && !tucked
+    DisposableEffect(fullScreen) {
+        AppChrome.playerExpanded = fullScreen
+        onDispose { AppChrome.playerExpanded = false }
+    }
 
-    Scaffold(
-        topBar = {
-            LargeTopAppBar(
-                title = {
-                    Column(modifier = Modifier.padding(start = Spacing.Xs)) {
-                        Text(
-                            text = "Sound To Haptics",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "Turn any audio into haptic feedback",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+    val sheet = com.sound.to.haptics.ui.motion.rememberPlayerSheetState()
+    var sheetScreen by remember { mutableStateOf(OfflineScreen.PLAYER) }
+    if (actual != OfflineScreen.HOME) sheetScreen = actual
+    val building = actual == OfflineScreen.CONVERTING
+    val artKey = if (building || sheetScreen == OfflineScreen.CONVERTING) {
+        uiState.selectedSourceName?.substringBeforeLast('.') ?: "Your audio"
+    } else {
+        uiState.playerState.fileName ?: "Track"
+    }
+
+    androidx.compose.runtime.CompositionLocalProvider(com.sound.to.haptics.ui.motion.LocalPlayerSheet provides sheet) {
+    val offlineBackdrop = rememberLayerBackdrop()
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().layerBackdrop(offlineBackdrop)) {
+        OfflineHome(
+            songs = librarySongs,
+            playingTitle = uiState.playerState.fileName.takeIf { uiState.playerState.isPlaying },
+            btConnected = uiState.bluetoothDeviceConnected,
+            onUpload = { offlineTucked = false; pickAudioLauncher.launch("audio/*") },
+            onDemo = { offlineTucked = false; viewModel.playDemo() },
+            onPlay = { offlineTucked = false; viewModel.playLibrarySong(it) },
+            onDelete = viewModel::deleteLibrarySong,
+        )
+        }
+
+        androidx.compose.runtime.CompositionLocalProvider(com.sound.to.haptics.ui.liquid.LocalAppBackdrop provides offlineBackdrop) {
+        AnimatedVisibility(
+            visible = actual == OfflineScreen.PLAYER || actual == OfflineScreen.CONVERTING,
+            enter = slideInVertically(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(),
+            exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(start = 12.dp, end = 12.dp, bottom = LocalBottomChromeInset.current + 8.dp),
+        ) {
+            Box(Modifier.fillMaxWidth().glassCard(32, capsule = true)) {
+            OfflineMiniBar(
+                title = if (building) uiState.selectedSourceName?.substringBeforeLast('.') ?: "Your audio" else uiState.playerState.fileName ?: "Track",
+                subtitle = if (building) {
+                    "${stageSequence.firstOrNull { it.first == uiState.conversionStage }?.second ?: "Processing"} · ${(uiState.progress * 100).toInt()}%"
+                } else {
+                    uiState.playerState.artist
                 },
-                navigationIcon = {
-                    val showBack = uiState.conversionStage == ConversionStage.SUCCESS ||
-                        uiState.conversionStage == ConversionStage.ERROR
-                    if (showBack) {
-                        BouncyIconButton(onClick = { viewModel.resetToIdle() }) {
-                            AnimatedIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = cs.onSurface)
-                        }
-                    }
-                },
-                actions = {
-                    BouncyIconButton(onClick = { showSheet = true }) {
-                        AnimatedIcon(Icons.Rounded.Tune, "Settings", tint = cs.onSurface)
-                    }
-                    BouncyIconButton(onClick = {
-                        scope.launch { snackbarHostState.showSnackbar("Made By RandomBlenderGuy", duration = SnackbarDuration.Short) }
-                    }) {
-                        AnimatedIcon(Icons.Rounded.Info, "About", tint = cs.onSurface)
-                    }
-                },
-                colors = TopAppBarDefaults.largeTopAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = cs.surfaceContainer,
-                    titleContentColor = cs.onSurface
-                ),
-                scrollBehavior = scrollBehavior
+                progress = if (building) uiState.progress else null,
+                isPlaying = uiState.playerState.isPlaying,
+                onOpen = { offlineTucked = false },
+                onPlayPause = viewModel::togglePlayPause,
+                onClose = { if (building) viewModel.cancelConversion() else viewModel.resetToIdle() },
             )
-        },
-        snackbarHost = {
-            SnackbarHost(snackbarHostState) { data ->
-                Snackbar(snackbarData = data, shape = MaterialTheme.shapes.large)
             }
-        },
-        containerColor = Color.Transparent
-    ) { padding ->
-        Box(modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                AnimatedContent(
-                    targetState = uiState.conversionStage,
-                    transitionSpec = {
-                        if (targetState == ConversionStage.IDLE || initialState == ConversionStage.IDLE) {
-                            fadeThroughTransition()
-                        } else {
-                            containerTransformTransition()
-                        }
-                    },
-                    label = "Screen"
-                ) { stage ->
-                    when (stage) {
-                        ConversionStage.IDLE -> IdleContent(
-                            songs = librarySongs,
-                            onPlaySong = viewModel::playLibrarySong,
-                            onDeleteSong = viewModel::deleteLibrarySong,
-                            playingSongTitle = uiState.playerState.fileName.takeIf { uiState.playerState.isPlaying },
-                            onUpload = { pickAudioLauncher.launch("audio/*") },
-                            onDemo = { viewModel.playDemo() },
-                            btConnected = uiState.bluetoothDeviceConnected,
-                        )
-                        ConversionStage.SUCCESS -> PlayerContent(uiState, viewModel)
-                        ConversionStage.ERROR -> ErrorContent(
-                            message = uiState.errorMessage,
-                            onRetry = { viewModel.resetToIdle() },
-                        )
-                        else -> LoadingContent(
-                            stage = stage,
-                            progress = uiState.progress,
-                            sourceName = uiState.selectedSourceName,
-                            onCancel = viewModel::cancelConversion,
-                        )
-                    }
+        }
+        }
+
+        com.sound.to.haptics.ui.motion.PlayerSheet(
+            state = sheet,
+            open = fullScreen,
+            onOpenChange = { offlineTucked = !it },
+            art = { GeneratedArtwork(key = artKey, corner = 0.dp, modifier = Modifier.fillMaxSize()) },
+        ) {
+            AnimatedContent(
+                targetState = sheetScreen,
+                transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(180)) },
+                label = "offlineSheet",
+                modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } },
+            ) { screen ->
+                when (screen) {
+                    OfflineScreen.PLAYER -> OfflinePlayer(
+                        uiState = uiState,
+                        onClose = { offlineTucked = true },
+                        onPlayPause = viewModel::togglePlayPause,
+                        onBack10 = viewModel::skipBackward,
+                        onForward10 = viewModel::skipForward,
+                        onSeek = { viewModel.seekTo(it.toInt()) },
+                        audioFile = viewModel::currentAudioFile,
+                        livePosition = viewModel::livePositionMs,
+                    )
+                    OfflineScreen.ERROR -> OfflineError(uiState.errorMessage, onRetry = viewModel::resetToIdle)
+                    OfflineScreen.CONVERTING -> OfflineConverting(
+                        stage = uiState.conversionStage,
+                        progress = uiState.progress,
+                        sourceName = uiState.selectedSourceName,
+                        onCancel = viewModel::cancelConversion,
+                        onMinimize = { offlineTucked = true },
+                    )
+                    OfflineScreen.HOME -> Unit
                 }
             }
         }
     }
-
-    if (showSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showSheet = false },
-            sheetState = sheetState,
-            containerColor = cs.surfaceContainerHigh,
-            dragHandle = { BottomSheetDefaults.DragHandle(color = cs.onSurface.copy(alpha = 0.25f)) }
-        ) { SettingsSheet(uiState, viewModel) }
     }
 }
 
+private enum class OfflineScreen { HOME, CONVERTING, PLAYER, ERROR }
+
+private var offlineTucked by mutableStateOf(false)
+
 @Composable
-fun IdleContent(
+private fun OfflineMiniBar(
+    title: String,
+    subtitle: String,
+    progress: Float?,
+    isPlaying: Boolean,
+    onOpen: () -> Unit,
+    onPlayPause: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val onBg = MaterialTheme.colorScheme.onBackground
+    Column(Modifier.clickable(onClick = onOpen)) {
+        Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 10.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            GeneratedArtwork(key = title, modifier = Modifier.size(44.dp).playerSheetSource(com.sound.to.haptics.ui.motion.LocalPlayerSheet.current, 22.dp), corner = 22.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = onBg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (progress == null) {
+                Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onPlayPause), contentAlignment = Alignment.Center) {
+                    Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = if (isPlaying) "Pause" else "Play", tint = onBg, modifier = Modifier.size(28.dp))
+                }
+            }
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Close, contentDescription = if (progress == null) "Stop" else "Cancel", tint = onBg.copy(alpha = 0.7f), modifier = Modifier.size(22.dp))
+            }
+        }
+        if (progress != null) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp).height(3.dp).clip(CircleShape).background(onBg.copy(alpha = 0.18f))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(GlassAccentRed))
+            }
+        }
+    }
+}
+
+private fun ConversionStage.screen() = when (this) {
+    ConversionStage.IDLE -> OfflineScreen.HOME
+    ConversionStage.SUCCESS -> OfflineScreen.PLAYER
+    ConversionStage.ERROR -> OfflineScreen.ERROR
+    else -> OfflineScreen.CONVERTING
+}
+
+@Composable
+private fun OfflineHome(
     songs: List<HapticSong>,
-    onPlaySong: (HapticSong) -> Unit,
-    onDeleteSong: (HapticSong) -> Unit,
-    playingSongTitle: String?,
+    playingTitle: String?,
+    btConnected: Boolean,
     onUpload: () -> Unit,
     onDemo: () -> Unit,
-    btConnected: Boolean,
+    onPlay: (HapticSong) -> Unit,
+    onDelete: (HapticSong) -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-    ) {
-        Spacer(Modifier.height(Spacing.Xl))
-        StaggeredEntrance(0, modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Xl),
-                verticalAlignment = Alignment.Top,
+    var pendingDelete by remember { mutableStateOf<HapticSong?>(null) }
+    val glow = rememberLayerBackdrop()
+    Box(Modifier.fillMaxSize()) {
+        AmbientBackground(level = 1f, modifier = Modifier.matchParentSize().layerBackdrop(glow))
+        AdaptiveContentWidth(Modifier.fillMaxSize()) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(horizontal = 24.dp)
+                    .padding(top = 28.dp, bottom = LocalBottomChromeInset.current + 24.dp),
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Convert",
-                        style = MaterialTheme.typography.displayMedium,
-                        fontWeight = FontWeight.Black,
-                        color = cs.onSurface,
-                        lineHeight = MaterialTheme.typography.displayMedium.lineHeight,
-                    )
-                    Text(
-                        "your audio",
-                        style = MaterialTheme.typography.displayMedium,
-                        fontWeight = FontWeight.Black,
-                        color = cs.primary,
-                        lineHeight = MaterialTheme.typography.displayMedium.lineHeight,
-                    )
-                }
+                Text(
+                    "Sound To Haptics",
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    "Turn any audio into haptic feedback",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
 
-                MiniEqualizerCluster(modifier = Modifier.padding(top = 10.dp))
-            }
-        }
-        Spacer(Modifier.height(Spacing.Sm))
-        StaggeredEntrance(1, modifier = Modifier.fillMaxWidth()) {
-            Text(
-                "Pick a file below, or try the built-in demo track",
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Xl),
-                style = MaterialTheme.typography.bodyLarge,
-                color = cs.onSurfaceVariant,
-            )
-        }
-        Spacer(Modifier.height(Spacing.Xxl))
+                Spacer(Modifier.height(44.dp))
+                val headline = MaterialTheme.typography.displayLarge.copy(fontSize = 54.sp, lineHeight = 58.sp, fontWeight = FontWeight.Black)
+                Text("Convert", style = headline, color = MaterialTheme.colorScheme.onBackground)
+                Text("your audio", style = headline, color = GlassAccentRed)
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Pick a file below, or try the built-in demo track.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
 
-        AnimatedVisibility(
-            visible = btConnected,
-            enter = fadeIn(tween(300)) + expandVertically(animationSpec = tween(300, easing = EmphasizedDecelerate)),
-            exit = fadeOut(tween(200)) + shrinkVertically(animationSpec = tween(200, easing = EmphasizedAccelerate)),
-        ) {
-            Column(Modifier.padding(horizontal = Spacing.Xl)) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    color = cs.tertiaryContainer,
-                    tonalElevation = 1.dp,
+                Spacer(Modifier.height(28.dp))
+                HomeButton(
+                    backdrop = glow,
+                    primary = true,
+                    onClick = onUpload,
+                    modifier = Modifier.fillMaxWidth().height(92.dp),
                 ) {
-                    Row(Modifier.padding(horizontal = Spacing.Lg, vertical = Spacing.Md), verticalAlignment = Alignment.CenterVertically) {
-                        AnimatedIcon(Icons.Rounded.Bluetooth, contentDescription = null, modifier = Modifier.size(22.dp), tint = cs.onTertiaryContainer)
-                        Spacer(Modifier.width(Spacing.Md))
-                        Text(
-                            "Bluetooth connected — audio to headphones, haptics on phone.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = cs.onTertiaryContainer,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                Spacer(Modifier.height(Spacing.Lg))
-            }
-        }
-
-        StaggeredEntrance(2, modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Xl)) {
-            CardButton(
-                onClick = onUpload,
-                modifier = Modifier.fillMaxWidth(),
-                containerColor = cs.primary,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Xl, vertical = Spacing.Xl),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AnimatedIcon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(34.dp), tint = cs.onPrimary)
-                    Spacer(Modifier.width(Spacing.Lg))
+                    Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                    Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Select Audio", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = cs.onPrimary)
-                        Text("MP3 · WAV · OGG · FLAC", style = MaterialTheme.typography.labelMedium, color = cs.onPrimary.copy(alpha = 0.72f))
+                        Text("Select Audio", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = Color.White)
+                        Text("MP3 · WAV · OGG · FLAC", style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.6.sp), color = Color.White.copy(alpha = 0.8f))
                     }
-                    AnimatedIcon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(26.dp), tint = cs.onPrimary.copy(alpha = 0.7f))
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Color.White.copy(alpha = 0.85f))
                 }
-            }
-        }
-        Spacer(Modifier.height(Spacing.Md))
-
-        StaggeredEntrance(3, modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Xl)) {
-            CardButton(
-                onClick = onDemo,
-                modifier = Modifier.fillMaxWidth(),
-                containerColor = cs.surfaceContainerLow,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Xl, vertical = Spacing.Lg),
-                    verticalAlignment = Alignment.CenterVertically,
+                Spacer(Modifier.height(12.dp))
+                HomeButton(
+                    backdrop = glow,
+                    primary = false,
+                    onClick = onDemo,
+                    modifier = Modifier.fillMaxWidth().height(64.dp),
                 ) {
-                    AnimatedIcon(Icons.Rounded.PlayCircle, contentDescription = null, modifier = Modifier.size(22.dp), tint = cs.tertiary)
-                    Spacer(Modifier.width(Spacing.Md))
+                    Box(Modifier.size(30.dp).clip(CircleShape).background(GlassAccentRed), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(Modifier.width(14.dp))
                     Text(
                         "Try the demo track instead",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = cs.onSurface,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.weight(1f),
                     )
-                    AnimatedIcon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(20.dp), tint = cs.onSurfaceVariant)
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            }
-        }
 
-        Spacer(Modifier.height(Spacing.Xxl))
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Xl),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column {
-                Text("Saved haptic songs", style = MaterialTheme.typography.titleLarge, color = cs.onSurface, fontWeight = FontWeight.Bold)
-                Text(if (songs.isEmpty()) "Your haptic library is empty" else "${songs.size} song${if (songs.size == 1) "" else "s"} ready to feel", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-            }
-            if (songs.isNotEmpty()) {
-                Surface(shape = RoundedCornerShape(50), color = cs.primaryContainer) {
-                    Text("Persistent", modifier = Modifier.padding(horizontal = Spacing.Md, vertical = Spacing.Sm), style = MaterialTheme.typography.labelSmall, color = cs.onPrimaryContainer, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-        Spacer(Modifier.height(Spacing.Md))
-        if (songs.isEmpty()) {
-            EmptyLibraryCard(onConvert = onUpload)
-        } else {
-            songs.forEachIndexed { index, song ->
-                StaggeredEntrance(index + 4, modifier = Modifier.padding(horizontal = Spacing.Xl)) {
-                    HapticSongRow(
-                        song = song,
-                        isPlaying = playingSongTitle == song.title,
-                        onPlay = { onPlaySong(song) },
-                        onDelete = { onDeleteSong(song) },
-                    )
-                }
-                if (index < songs.lastIndex) Spacer(Modifier.height(Spacing.Sm))
-            }
-        }
-        Spacer(Modifier.height(Spacing.Xxl * 2))
-    }
-}
-
-@Composable
-private fun MiniEqualizerCluster(modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        repeat(4) { index ->
-            val transition = rememberInfiniteTransition(label = "IdleEqBar$index")
-            val heightFraction by transition.animateFloat(
-                initialValue = 0.25f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(scaleDurationMs(620 + index * 110), easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "IdleEqBarHeight$index",
-            )
-            val tint = when (index % 3) {
-                0 -> cs.primary
-                1 -> cs.tertiary
-                else -> cs.secondary
-            }
-            Box(
-                Modifier
-                    .width(5.dp)
-                    .height(32.dp * heightFraction)
-                    .clip(RoundedCornerShape(50))
-                    .background(tint.copy(alpha = 0.7f)),
-            )
-        }
-    }
-}
-
-@Composable
-fun PlayerContent(uiState: UiState, viewModel: MainViewModel) {
-    val cs = MaterialTheme.colorScheme
-    AdaptiveContentWidth(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = Spacing.Xxl)
-                .navigationBarsPadding()
-                .padding(bottom = Spacing.Lg),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f, fill = false),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Spacer(Modifier.height(Spacing.Lg))
-                BoxWithConstraints(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val size = minOf(maxWidth * 0.72f, 260.dp)
-
-                    val haloAlpha by animateFloatAsState(
-                        targetValue = if (uiState.playerState.isPlaying) 0.85f else 0.45f,
-                        animationSpec = tween(600, easing = EmphasizedDecelerate),
-                        label = "PlayerHaloAlpha",
-                    )
-                    Box(
-                        Modifier
-                            .size(size * 1.35f)
-                            .graphicsLayer { alpha = haloAlpha }
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(cs.primary.copy(alpha = 0.16f), Color.Transparent),
-                                ),
-                                CircleShape,
-                            ),
-                    )
-                    SpinningArt(discSize = size, isPlaying = uiState.playerState.isPlaying)
-                }
-                Spacer(Modifier.height(Spacing.Xl))
-                Text(
-                    uiState.playerState.fileName ?: "Track",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cs.onSurface,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = Spacing.Xl),
-                )
-                Spacer(Modifier.height(Spacing.Xs))
-                Text(uiState.playerState.artist, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-            }
-
-            Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                AnimatedVisibility(
-                    visible = uiState.bluetoothDeviceConnected,
-                    enter = fadeIn(tween(250)) + expandVertically(animationSpec = tween(250)),
-                    exit = fadeOut(tween(180)) + shrinkVertically(animationSpec = tween(180)),
-                ) {
-                    Column {
-                        Surface(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = cs.tertiaryContainer, tonalElevation = 1.dp) {
-                            Row(Modifier.padding(horizontal = Spacing.Lg, vertical = Spacing.Sm), verticalAlignment = Alignment.CenterVertically) {
-                                AnimatedIcon(Icons.Rounded.Bluetooth, contentDescription = null, modifier = Modifier.size(18.dp), tint = cs.onTertiaryContainer)
-                                Spacer(Modifier.width(Spacing.Sm))
-                                Text("Split mode: music on Bluetooth, haptics on phone", style = MaterialTheme.typography.labelMedium, color = cs.onTertiaryContainer)
-                            }
-                        }
-                        Spacer(Modifier.height(Spacing.Sm))
+                AnimatedVisibility(btConnected, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                    Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Bluetooth, contentDescription = null, tint = GlassAccentRed, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Music on your headphones, haptics on this phone.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
 
-                Slider(
-                    value = uiState.playerState.currentPosition.toFloat(),
-                    onValueChange = { viewModel.seekTo(it.toInt()) },
-                    valueRange = 0f..uiState.playerState.duration.toFloat().coerceAtLeast(1f),
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    colors = SliderDefaults.colors(thumbColor = cs.primary, activeTrackColor = cs.primary, inactiveTrackColor = cs.onSurface.copy(alpha = 0.12f))
-                )
-                Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.Xs), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Surface(shape = RoundedCornerShape(50), color = cs.surfaceContainerHigh) {
-                        RollingNumber(
-                            value = uiState.playerState.currentPosition.toFloat(),
-                            format = { fmtMs(it.toInt()) },
-                            modifier = Modifier.padding(horizontal = Spacing.Sm, vertical = 3.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = cs.onSurfaceVariant,
+                Spacer(Modifier.height(36.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Saved haptic songs",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            when (songs.size) {
+                                0 -> "Nothing saved yet"
+                                1 -> "1 song ready to feel"
+                                else -> "${songs.size} songs ready to feel"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Text(
-                        fmtMs(uiState.playerState.duration),
-                        modifier = Modifier.padding(vertical = 3.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = cs.onSurfaceVariant,
+                        "Persistent",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = GlassAccentRed,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(GlassAccentRed.copy(alpha = 0.15f))
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
                     )
                 }
-                Spacer(Modifier.height(Spacing.Lg))
-
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val playSz = minOf(maxWidth * 0.26f, 104.dp)
-                    val sideSz = minOf(maxWidth * 0.17f, 64.dp)
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.extraLarge,
-                        color = cs.surfaceContainer.copy(alpha = 0.6f),
-                        tonalElevation = 1.dp,
+                Spacer(Modifier.height(10.dp))
+                if (songs.isEmpty()) {
+                    EmptyLibrary()
+                } else {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
                     ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = Spacing.Md),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RoundIconBtn(onClick = { viewModel.skipBackward() }, size = sideSz, bg = cs.surfaceContainerHigh, fg = cs.onSurface) {
-                            AnimatedIcon(Icons.Rounded.Replay10, "Back 10s", modifier = Modifier.size(sideSz * 0.42f))
-                        }
-
-                        Box(contentAlignment = Alignment.Center) {
-                            if (uiState.playerState.isPlaying) {
-                                val pulse = rememberInfiniteTransition(label = "PlayPulse")
-                                val ringScale by pulse.animateFloat(
-                                    initialValue = 0.94f,
-                                    targetValue = 1.16f,
-                                    animationSpec = infiniteRepeatable(tween(scaleDurationMs(1500), easing = FastOutSlowInEasing), RepeatMode.Reverse),
-                                    label = "PlayPulseScale",
-                                )
-                                val ringAlpha by pulse.animateFloat(
-                                    initialValue = 0.28f,
-                                    targetValue = 0f,
-                                    animationSpec = infiniteRepeatable(tween(scaleDurationMs(1500), easing = FastOutSlowInEasing), RepeatMode.Reverse),
-                                    label = "PlayPulseAlpha",
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(playSz * ringScale)
-                                        .clip(CircleShape)
-                                        .background(cs.primary.copy(alpha = ringAlpha)),
-                                )
-                            }
-                            RoundIconBtn(onClick = { viewModel.togglePlayPause() }, size = playSz, bg = cs.primary, fg = cs.onPrimary) {
-                                AnimatedIcon(
-                                    if (uiState.playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    if (uiState.playerState.isPlaying) "Pause" else "Play",
-                                    modifier = Modifier.size(playSz * 0.5f),
-                                )
-                            }
-                        }
-                        RoundIconBtn(onClick = { viewModel.skipForward() }, size = sideSz, bg = cs.surfaceContainerHigh, fg = cs.onSurface) {
-                            AnimatedIcon(Icons.Rounded.Forward10, "Fwd 10s", modifier = Modifier.size(sideSz * 0.42f))
+                        songs.forEachIndexed { i, song ->
+                            if (i > 0) Box(Modifier.padding(start = 82.dp).fillMaxWidth().height(0.5.dp).background(MaterialTheme.colorScheme.outline))
+                            SongRow(
+                                song = song,
+                                isPlaying = playingTitle == song.title,
+                                onPlay = { onPlay(song) },
+                                onLongPress = { pendingDelete = song },
+                            )
                         }
                     }
-                    }
+                    Text(
+                        "Touch and hold a song to remove it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    )
                 }
-                Spacer(Modifier.height(Spacing.Xl))
             }
+        }
+    }
+    pendingDelete?.let { song ->
+        AppleAlert(
+            title = "Remove “${song.title}”?",
+            message = "The song and its haptic track will be deleted from this device.",
+            confirmLabel = "Remove",
+            destructive = true,
+            onConfirm = { onDelete(song); pendingDelete = null },
+            onDismiss = { pendingDelete = null },
+        )
+    }
+}
+
+@Composable
+private fun HomeButton(
+    backdrop: com.sound.to.haptics.ui.liquid.backdrop.backdrops.LayerBackdrop,
+    primary: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    if (LocalLiquidGlass.current) {
+        com.sound.to.haptics.ui.liquid.components.LiquidButton(
+            onClick = onClick,
+            backdrop = backdrop,
+            tint = if (primary) GlassAccentRed else Color.Unspecified,
+            surfaceColor = if (primary) Color.Unspecified else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            modifier = modifier,
+        ) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+        }
+    } else {
+        val interaction = remember { MutableInteractionSource() }
+        Row(
+            modifier
+                .pressScale(interaction, 0.97f)
+                .clip(CircleShape)
+                .background(if (primary) GlassAccentRed else MaterialTheme.colorScheme.surfaceVariant)
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                .padding(horizontal = 26.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun SongRow(song: HapticSong, isPlaying: Boolean, onPlay: () -> Unit, onLongPress: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onPlay, onLongClick = onLongPress)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GeneratedArtwork(key = song.title, corner = 6.dp, playing = isPlaying, modifier = Modifier.size(50.dp))
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                song.title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (isPlaying) GlassAccentRed else MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                song.artist,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (song.durationMs > 0) {
+            Spacer(Modifier.width(10.dp))
+            Text(formatTime(song.durationMs), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
-private fun SpinningArt(discSize: Dp, isPlaying: Boolean) {
-    val cs = MaterialTheme.colorScheme
-    val transition = rememberInfiniteTransition(label = "Disc")
-    val angle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(scaleDurationMs(24_000), easing = LinearEasing)),
-        label = "DiscAngle",
-    )
-    val spin by animateFloatAsState(
-        targetValue = if (isPlaying) 1f else 0f,
-        animationSpec = tween(350, easing = EmphasizedDecelerate),
-        label = "DiscSpin",
-    )
-    Surface(
-        modifier = Modifier.size(discSize),
-        shape = CircleShape,
-        color = cs.surfaceContainerHigh,
-        tonalElevation = 3.dp,
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-
-            Canvas(modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = angle * spin }) {
-                val r = minOf(size.width, size.height) / 2f
-                drawCircle(
-                    color = cs.primary.copy(alpha = 0.08f),
-                    radius = r * 0.36f,
-                    center = center,
-                )
-                drawArc(
-                    color = cs.onSurface.copy(alpha = 0.05f),
-                    startAngle = -32f,
-                    sweepAngle = 54f,
-                    useCenter = false,
-                    topLeft = Offset(size.width * 0.12f, size.height * 0.12f),
-                    size = Size(size.width * 0.76f, size.height * 0.76f),
-                    style = Stroke(width = size.width * 0.07f),
-                )
+private fun OfflinePlayer(
+    uiState: UiState,
+    onClose: () -> Unit,
+    onPlayPause: () -> Unit,
+    onBack10: () -> Unit,
+    onForward10: () -> Unit,
+    onSeek: (Long) -> Unit,
+    audioFile: () -> java.io.File? = { null },
+    livePosition: () -> Long = { 0L },
+) {
+    BackHandler(onBack = onClose)
+    var waveOn by remember { mutableStateOf(false) }
+    val waveLevel = remember { mutableFloatStateOf(0f) }
+    val waveFade by remember { derivedStateOf { (waveLevel.floatValue / 0.12f).coerceIn(0f, 1f) } }
+    val ambientGrid by AmbientColors.colors.collectAsState()
+    val player = uiState.playerState
+    val title = player.fileName ?: "Track"
+    val playerBackdrop = com.sound.to.haptics.ui.liquid.backdrop.backdrops.rememberLayerBackdrop()
+    com.sound.to.haptics.ui.apple.PlayerTypography { PullDownToTuck(onTuck = onClose) {
+        Box(Modifier.fillMaxSize().layerBackdrop(playerBackdrop)) {
+            if (com.sound.to.haptics.settings.AppSettings.state.value.playerTheme == com.sound.to.haptics.settings.PlayerTheme.ARTWORK) {
+                AmbientArtBackdrop(title, Modifier.fillMaxSize())
+            } else {
+                Box(Modifier.fillMaxSize().background(Color.Black))
             }
-
-            EqualizerAnim(modifier = Modifier.fillMaxSize(0.52f), isPlaying = isPlaying)
         }
-    }
+        HideStatusBar(com.sound.to.haptics.settings.AppSettings.state.collectAsState().value.hideStatusBarInPlayer)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 30.dp),
+        ) {
+            PlayerGrabber(onClick = onClose)
+            Text(
+                "Playing from Offline",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.55f), androidx.compose.ui.geometry.Offset(0f, 1f), 4f),
+                ),
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            )
+            Box(
+                Modifier.fillMaxWidth().weight(1f).then(if (waveOn) Modifier else Modifier.holdToReveal { waveOn = true }),
+                contentAlignment = Alignment.Center,
+            ) {
+                val scale by animateFloatAsState(
+                    if (player.isPlaying) 1f else 0.88f,
+                    spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
+                    label = "artScale",
+                )
+                val elevation by animateDpAsState(if (player.isPlaying) 28.dp else 12.dp, tween(500), label = "artShadow")
+                GeneratedArtwork(
+                    key = title,
+                    playing = player.isPlaying,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 420.dp)
+                        .aspectRatio(1f)
+                        .playerSheetTarget(com.sound.to.haptics.ui.motion.LocalPlayerSheet.current, 10.dp)
+                        .graphicsLayer { scaleX = scale; scaleY = scale }
+                        .shadow(elevation, RoundedCornerShape(10.dp), ambientColor = Color.Black, spotColor = Color.Black)
+                        .graphicsLayer { alpha = 1f - 0.75f * waveFade },
+                )
+                if (waveOn) {
+                    val coverContext = androidx.compose.ui.platform.LocalContext.current
+                    val coverArt = remember(title) {
+                        com.sound.to.haptics.library.coverFor(coverContext, title)
+                            ?.let { android.graphics.BitmapFactory.decodeFile(it.absolutePath) }
+                            ?.asImageBitmap()
+                    }
+                    WaveEasterEgg(
+                        file = audioFile(),
+                        position = livePosition,
+                        tint = listOfNotNull(ambientGrid.getOrNull(5), ambientGrid.getOrNull(10), ambientGrid.getOrNull(6)),
+                        onExit = { waveOn = false },
+                        modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp).aspectRatio(1f).clip(RoundedCornerShape(10.dp)),
+                        art = coverArt,
+                        palette = remember(title) {
+                            val (from, to) = com.sound.to.haptics.ui.apple.artGradientFor(title)
+                            List(16) { androidx.compose.ui.graphics.lerp(from, to, ((it % 4) + (it / 4)) / 6f) }
+                        },
+                        onProgress = { waveLevel.floatValue = it },
+                    )
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(player.artist, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.W500, fontSize = 20.sp), color = Color.White.copy(alpha = 0.55f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            AnimatedVisibility(uiState.bluetoothDeviceConnected, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                Row(Modifier.padding(top = 6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Bluetooth, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Music on Bluetooth · haptics on phone", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                }
+            }
+            Spacer(Modifier.height(32.dp))
+            AppleScrubber(
+                positionMs = player.currentPosition.toLong(),
+                durationMs = player.duration.toLong(),
+                onSeek = onSeek,
+                centerLabel = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Vibration, contentDescription = null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (uiState.hapticPreviewEnabled) "Haptics on" else "Haptics off", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.55f))
+                    }
+                },
+            )
+            val hideVolume = com.sound.to.haptics.settings.AppSettings.state.collectAsState().value.hideVolumeBar
+            val run = 8.dp + 12.dp + 6.dp + 32.dp
+            Spacer(Modifier.height(if (hideVolume) run / 2 - 4.5.dp else 8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically) {
+                TransportButton(Icons.Rounded.Replay10, "Back 10 seconds", onBack10, size = 40.dp, touch = 60.dp)
+                TransportButton(
+                    if (player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    if (player.isPlaying) "Pause" else "Play",
+                    onPlayPause,
+                    size = 74.dp,
+                    touch = 92.dp,
+                )
+                TransportButton(Icons.Rounded.Forward10, "Forward 10 seconds", onForward10, size = 40.dp, touch = 60.dp)
+            }
+            if (hideVolume) {
+                Spacer(Modifier.height(run / 2 + 4.5.dp))
+            } else {
+                Spacer(Modifier.height(12.dp))
+                VolumeRow()
+                Spacer(Modifier.height(6.dp))
+            }
+            Spacer(Modifier.height(18.dp))
+        }
+    } }
 }
 
-private data class StageInfo(val stage: ConversionStage, val label: String)
-
 private val stageSequence = listOf(
-    StageInfo(ConversionStage.COPYING, "Preparing audio"),
-    StageInfo(ConversionStage.ANALYZING, "Analyzing audio"),
-    StageInfo(ConversionStage.EXTRACTING, "Merging audio tracks"),
-    StageInfo(ConversionStage.BUILDING, "Generating haptic track"),
-    StageInfo(ConversionStage.OPTIMIZING, "Finishing"),
+    ConversionStage.COPYING to "Preparing audio",
+    ConversionStage.ANALYZING to "Analyzing audio",
+    ConversionStage.EXTRACTING to "Merging audio tracks",
+    ConversionStage.BUILDING to "Generating haptic track",
+    ConversionStage.SEPARATING to "Separating instruments",
+    ConversionStage.OPTIMIZING to "Finishing",
 )
 
 @Composable
-fun LoadingContent(
+private fun OfflineConverting(
     stage: ConversionStage,
     progress: Float,
-    sourceName: String? = null,
-    onCancel: () -> Unit = {},
+    sourceName: String?,
+    onCancel: () -> Unit,
+    onMinimize: () -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
-    val p by animateFloatAsState(
-        targetValue = progress,
-        animationSpec = tween(450, easing = EmphasizedDecelerate),
-        label = "LoadingProgress",
-    )
-    AdaptiveContentWidth(modifier = Modifier.fillMaxSize()) {
+    BackHandler(onBack = onMinimize)
+    val p by animateFloatAsState(progress, tween(450), label = "convertProgress")
+    val name = sourceName?.substringBeforeLast('.', sourceName)?.takeIf { it.isNotBlank() } ?: "Your audio"
+    val convertBackdrop = com.sound.to.haptics.ui.liquid.backdrop.backdrops.rememberLayerBackdrop()
+    PullDownToTuck(onTuck = onMinimize) {
+        Box(Modifier.fillMaxSize().layerBackdrop(convertBackdrop)) {
+            if (com.sound.to.haptics.settings.AppSettings.state.value.playerTheme == com.sound.to.haptics.settings.PlayerTheme.ARTWORK) {
+                AmbientArtBackdrop(name, Modifier.fillMaxSize())
+            } else {
+                Box(Modifier.fillMaxSize().background(Color.Black))
+            }
+        }
         Column(
-            modifier = Modifier
+            Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(Spacing.Xl),
-            verticalArrangement = Arrangement.Center,
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Box(
-                    Modifier
-                        .size(200.dp)
-                        .background(
-                            Brush.radialGradient(listOf(cs.primary.copy(alpha = 0.10f), Color.Transparent)),
-                            CircleShape,
-                        ),
-                )
-                CircularProgressIndicator(
-                    progress = { p },
-                    modifier = Modifier.size(124.dp),
-                    color = cs.primary,
-                    strokeWidth = 6.dp,
-                    trackColor = cs.surfaceContainerHighest,
-                    strokeCap = StrokeCap.Round,
-                )
-                RollingNumber(
-                    value = p * 100f,
-                    format = { "${it.toInt()}%" },
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = cs.onSurface,
-                )
-            }
-            Spacer(Modifier.height(Spacing.Xxl))
-
-            AnimatedContent(
-                targetState = stage,
-                transitionSpec = { verticalSettleTransition() },
-                label = "StageHeadline",
-            ) { currentStage ->
+            PlayerGrabber(onClick = onMinimize)
+            Spacer(Modifier.weight(0.6f))
+            GeneratedArtwork(
+                key = name,
+                modifier = Modifier
+                    .fillMaxWidth(0.62f)
+                    .widthIn(max = 300.dp)
+                    .aspectRatio(1f)
+                    .playerSheetTarget(com.sound.to.haptics.ui.motion.LocalPlayerSheet.current, 10.dp)
+                    .shadow(18.dp, RoundedCornerShape(10.dp)),
+            )
+            Spacer(Modifier.height(28.dp))
+            AnimatedContent(stage, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) }, label = "stage") { s ->
                 Text(
-                    stageSequence.firstOrNull { it.stage == currentStage }?.label ?: "Processing",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cs.onSurface,
+                    stageSequence.firstOrNull { it.first == s }?.second ?: "Processing",
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+                    color = Color.White,
                     textAlign = TextAlign.Center,
                 )
             }
-            Spacer(Modifier.height(Spacing.Xs))
-            sourceName?.takeIf { it.isNotBlank() }?.let {
-                Text(
-                    "Preparing ${it.substringBeforeLast('.', it)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Text(name, style = MaterialTheme.typography.titleMedium, color = Color.White.copy(alpha = 0.55f), maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(22.dp))
+            Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.22f))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(p.coerceIn(0f, 1f)).clip(CircleShape).background(Color.White.copy(alpha = 0.92f)))
             }
-            Spacer(Modifier.height(Spacing.Xl))
-
-            Surface(
-                shape = MaterialTheme.shapes.extraLarge,
-                color = cs.surfaceContainerHigh,
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.fillMaxWidth().padding(Spacing.Xl)) {
-                    stageSequence.forEachIndexed { index, info ->
-                        StaggeredEntrance(index, modifier = Modifier.fillMaxWidth()) {
-                            StageRow(info, currentStage = stage)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("${(p * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace), color = Color.White.copy(alpha = 0.55f))
+                Text("Building haptics", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.55f))
+            }
+            Spacer(Modifier.height(14.dp))
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val stems = remember {
+                com.sound.to.haptics.settings.AppSettings.state.value.hapticEngine == com.sound.to.haptics.settings.HapticEngine.TRANSIENT &&
+                    com.sound.to.haptics.haptics.stems.StemModel.isReady(context)
+            }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                stageSequence.filter { it.first != ConversionStage.SEPARATING || stems || stage == ConversionStage.SEPARATING }.forEach { (s, label) ->
+                    val done = stage.ordinal > s.ordinal
+                    val active = stage == s
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                            when {
+                                done -> Icon(Icons.Rounded.Check, contentDescription = null, tint = GlassAccentRed, modifier = Modifier.size(18.dp))
+                                active -> com.sound.to.haptics.ui.apple.AppleSpinner(color = Color.White, modifier = Modifier.size(16.dp))
+                                else -> Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.3f)))
+                            }
                         }
-                        if (index < stageSequence.lastIndex) Spacer(Modifier.height(Spacing.Md))
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = Color.White.copy(alpha = if (active || done) 0.95f else 0.45f),
+                        )
                     }
                 }
             }
-            Spacer(Modifier.height(Spacing.Lg))
-            PressableOutlinedButton(
+            Spacer(Modifier.weight(1f))
+            com.sound.to.haptics.ui.liquid.components.ConvertCancelButton(
                 onClick = onCancel,
-                modifier = Modifier.fillMaxWidth(0.72f),
-            ) {
-                AnimatedIcon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(Spacing.Xs))
-                Text("Cancel conversion", fontWeight = FontWeight.SemiBold)
-            }
+                backdrop = convertBackdrop,
+                modifier = Modifier.fillMaxWidth(0.6f),
+            )
+            Spacer(Modifier.height(18.dp))
         }
     }
 }
 
 @Composable
-private fun StageRow(info: StageInfo, currentStage: ConversionStage) {
-    val cs = MaterialTheme.colorScheme
-    val done = currentStage.ordinal > info.stage.ordinal
-    val active = currentStage == info.stage
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            if (done) {
-                AnimatedIcon(
-                    Icons.Rounded.Check,
-                    null,
-                    modifier = Modifier.size(22.dp),
-                    tint = cs.primary,
-                )
-            } else {
-                AnimatedIcon(
-                    Icons.Rounded.Circle,
-                    null,
-                    modifier = Modifier.size(22.dp),
-                    tint = cs.onSurfaceVariant.copy(alpha = 0.35f),
-                )
-            }
-
-            AnimatedContent(
-                targetState = active,
-                transitionSpec = {
-                    (fadeIn(tween(150)) + scaleIn(initialScale = 0.6f, animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)))
-                        .togetherWith(fadeOut(tween(100)))
-                },
-                label = "StageActive",
-            ) { isActive ->
-                if (isActive) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = cs.primary,
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.width(Spacing.Md))
-        Text(
-            info.label,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (active || done) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (active || done) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.6f),
-        )
-    }
-}
-
-@Composable
-fun ErrorContent(message: String? = null, onRetry: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { visible = true }
-    val iconScale by animateFloatAsState(
-        targetValue = if (visible) 1f else 0.6f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
-        label = "ErrorIconPop",
-    )
+private fun OfflineError(message: String?, onRetry: () -> Unit) {
+    BackHandler(onBack = onRetry)
     Column(
-        Modifier.fillMaxSize().padding(Spacing.Xxl),
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Box(
-                Modifier
-                    .size(150.dp)
-                    .scale(iconScale)
-                    .background(
-                        Brush.radialGradient(listOf(cs.error.copy(alpha = 0.12f), Color.Transparent)),
-                        CircleShape,
-                    ),
-            )
-            Surface(
-                modifier = Modifier.size(96.dp).scale(iconScale),
-                shape = CircleShape,
-                color = cs.errorContainer,
-                tonalElevation = 3.dp,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    AnimatedIcon(Icons.Rounded.ErrorOutline, contentDescription = null, modifier = Modifier.size(48.dp), tint = cs.onErrorContainer)
-                }
-            }
-        }
-        Spacer(Modifier.height(Spacing.Xl))
-        Text("Conversion Failed", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = cs.onSurface)
-        Spacer(Modifier.height(Spacing.Sm))
+        Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = GlassAccentRed, modifier = Modifier.size(56.dp))
+        Spacer(Modifier.height(16.dp))
+        Text("Couldn't convert this file", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(6.dp))
         Text(
-            message?.takeIf { it.isNotBlank() }
-                ?: "The file couldn't be processed. Try a different format.",
-            modifier = Modifier.padding(horizontal = Spacing.Xl),
-            color = cs.onSurfaceVariant,
-            textAlign = TextAlign.Center,
+            message?.takeIf { it.isNotBlank() } ?: "Try a different file or format.",
             style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(Spacing.Xxl))
-        CardButton(onClick = onRetry, modifier = Modifier.fillMaxWidth().height(60.dp), containerColor = cs.primary) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Try Again", fontWeight = FontWeight.SemiBold, color = cs.onPrimary, style = MaterialTheme.typography.titleMedium)
-            }
-        }
+        Spacer(Modifier.height(24.dp))
+        ApplePillButton("Try Again", onClick = onRetry, modifier = Modifier.fillMaxWidth(0.7f))
     }
 }
 
-@Composable
-fun SettingsSheet(uiState: UiState, viewModel: MainViewModel) {
-    val cs = MaterialTheme.colorScheme
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = Spacing.Xl, vertical = Spacing.Sm)
-            .padding(bottom = Spacing.Lg)
-    ) {
-        Text("Haptic Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = cs.onSurface)
-        Spacer(Modifier.height(Spacing.Lg))
-
-        StaggeredEntrance(0) {
-            SettingRow(label = "Intensity", desc = "Haptic channel strength", value = uiState.sensitivity, onChange = viewModel::updateSensitivity, icon = Icons.Rounded.Vibration)
-        }
-        Spacer(Modifier.height(Spacing.Md))
-        StaggeredEntrance(1) {
-            SettingRow(label = "Bass Focus", desc = "Only deep bass triggers the motor", value = uiState.bassBoost, onChange = viewModel::updateBassBoost, icon = Icons.Rounded.GraphicEq)
-        }
-        Spacer(Modifier.height(Spacing.Md))
-        StaggeredEntrance(2) {
-            SettingRow(label = "Density", desc = "How much source drives the haptic track", value = uiState.density, onChange = viewModel::updateDensity, icon = Icons.Rounded.Waves)
-        }
-        Spacer(Modifier.height(Spacing.Md))
-        StaggeredEntrance(3) {
-            val switchScale by animateFloatAsState(
-                targetValue = if (uiState.hapticPreviewEnabled) 1f else 0.94f,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-                label = "PreviewSwitchBounce",
-            )
-            Surface(shape = MaterialTheme.shapes.large, color = cs.surfaceContainerHigh, tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth().padding(Spacing.Lg), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = Spacing.Lg)) {
-                        Text("Preview Haptics", color = cs.onSurface, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge)
-                        Text("Vibrate during playback", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                    }
-                    Switch(
-                        checked = uiState.hapticPreviewEnabled,
-                        onCheckedChange = viewModel::toggleHapticPreview,
-                        modifier = Modifier.scale(switchScale),
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = cs.onPrimary,
-                            checkedTrackColor = cs.primary,
-                            uncheckedThumbColor = cs.outline,
-                            uncheckedTrackColor = cs.surfaceContainerHighest,
-                        ),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun CardButton(onClick: () -> Unit, modifier: Modifier = Modifier, containerColor: Color, content: @Composable () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val haptics = LocalHapticFeedback.current
-    val ambientInteraction = LocalAmbientInteraction.current
-    val musicPlaying by PlaybackActivity.isPlaying.collectAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.965f else 1f,
-        animationSpec = PressSpring,
-        label = "CardButtonScale",
-    )
-    val elevation by animateDpAsState(
-        targetValue = if (pressed) 0.dp else 4.dp,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-        label = "CardButtonElevation",
-    )
-    Surface(
-        onClick = {
-            if (!musicPlaying) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            ambientInteraction()
-            onClick()
-        },
-        modifier = modifier.scale(scale),
-        shape = MaterialTheme.shapes.large,
-        color = containerColor,
-        tonalElevation = elevation,
-        interactionSource = interaction,
-    ) {
-        content()
-    }
-}
-
-@Composable
-fun RoundIconBtn(onClick: () -> Unit, size: Dp, bg: Color, fg: Color, content: @Composable () -> Unit) {
-    val int = remember { MutableInteractionSource() }
-    val ambientInteraction = LocalAmbientInteraction.current
-    val pressed by int.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.88f else 1f,
-        animationSpec = PressSpring,
-        label = "RoundIconScale",
-    )
-
-    val elevation by animateDpAsState(
-        targetValue = if (pressed) 1.dp else 5.dp,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-        label = "RoundIconElevation",
-    )
-    FilledIconButton(
-        onClick = {
-
-            ambientInteraction()
-            onClick()
-        },
-        modifier = Modifier.size(size).scale(scale).shadow(elevation, CircleShape, clip = false),
-        shape = CircleShape,
-        interactionSource = int,
-        colors = IconButtonDefaults.filledIconButtonColors(containerColor = bg, contentColor = fg),
-    ) {
-        content()
-    }
-}
-
-@Composable
-fun BouncyIconButton(onClick: () -> Unit, content: @Composable () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val ambientInteraction = LocalAmbientInteraction.current
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.82f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "BouncyIconButtonScale",
-    )
-    Surface(
-        onClick = {
-
-            ambientInteraction()
-            onClick()
-        },
-        modifier = Modifier.size(48.dp).scale(scale),
-        shape = CircleShape,
-        color = Color.Transparent,
-        interactionSource = interaction,
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            content()
-        }
-    }
-}
-
-@Composable
-fun SettingRow(
-    label: String,
-    desc: String,
-    value: Float,
-    onChange: (Float) -> Unit,
-    icon: ImageVector = Icons.Rounded.Tune,
-) {
-    val cs = MaterialTheme.colorScheme
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = cs.surfaceContainerHigh,
-        tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = Spacing.Lg, top = Spacing.Lg, end = Spacing.Lg, bottom = Spacing.Md),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Surface(shape = CircleShape, color = cs.secondaryContainer, contentColor = cs.onSecondaryContainer) {
-                Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
-                    AnimatedIcon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
-                }
-            }
-            Spacer(Modifier.width(Spacing.Md))
-            Column(Modifier.weight(1f)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        label,
-                        color = cs.onSurface,
-                        fontWeight = FontWeight.SemiBold,
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(Spacing.Md))
-                    RollingNumber(
-                        value = value * 100f,
-                        format = { "${it.toInt()}%" },
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = cs.primary,
-                    )
-                }
-                Spacer(Modifier.height(2.dp))
-                Text(desc, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                Spacer(Modifier.height(Spacing.Sm))
-                Slider(
-                    value = value,
-                    onValueChange = onChange,
-                    modifier = Modifier.fillMaxWidth().height(40.dp),
-                    colors = SliderDefaults.colors(
-                        thumbColor = cs.primary,
-                        activeTrackColor = cs.primary,
-                        inactiveTrackColor = cs.onSurface.copy(alpha = 0.12f),
-                    )
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun WaveformAnim(modifier: Modifier) {
-    val cs = MaterialTheme.colorScheme
-    val t = rememberInfiniteTransition(label = "Waveform")
-    val phase by t.animateFloat(
-        initialValue = 0f,
-        targetValue = 2 * Math.PI.toFloat(),
-        animationSpec = infiniteRepeatable(tween(scaleDurationMs(3000), easing = LinearEasing)),
-        label = "WaveformPhase",
-    )
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        val cy = h / 2
-        val pts = 50
-        val step = w / pts
-        for (i in 0 until pts) {
-            val x = i * step
-            val lh = 60.dp.toPx() * (0.3f + 0.7f * kotlin.math.abs(sin((i.toDouble() / pts * 6 * Math.PI) + phase.toDouble()).toFloat()))
-            drawLine(cs.onSurface.copy(alpha = 0.12f), Offset(x, cy - lh / 2), Offset(x, cy + lh / 2), 3.dp.toPx(), cap = StrokeCap.Round)
-        }
-    }
-}
-
-@Composable
-fun EqualizerAnim(modifier: Modifier, isPlaying: Boolean) {
-    val cs = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        repeat(5) { i ->
-            val t = rememberInfiniteTransition(label = "EQ$i")
-
-            val h by t.animateFloat(
-                initialValue = 0.2f,
-                targetValue = if (isPlaying) 1f else 0.34f,
-                animationSpec = infiniteRepeatable(
-                    tween(scaleDurationMs(if (isPlaying) 380 + i * 140 else 1000 + i * 180), easing = FastOutSlowInEasing),
-                    RepeatMode.Reverse,
-                ),
-                label = "Bar$i",
-            )
-            Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight(h)
-                    .clip(RoundedCornerShape(50))
-                    .background(cs.primary)
-            )
-        }
-    }
-}
-
-private fun fmtMs(ms: Int): String {
-    val sec = ms / 1000
-    return String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
-}

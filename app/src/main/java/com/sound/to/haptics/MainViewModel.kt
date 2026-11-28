@@ -24,18 +24,14 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.ReturnCode
-import com.sound.to.haptics.haptics.HapticAudioShaping
+import com.sound.to.haptics.haptics.HapticLayout
 import com.sound.to.haptics.haptics.HapticOggValidator
 import com.sound.to.haptics.haptics.HapticProcessing
 import com.sound.to.haptics.haptics.LayeredHapticAnalysis
 import com.sound.to.haptics.haptics.MultiLayerAudioAnalyzer
 import com.sound.to.haptics.haptics.OnsetEvent
-import com.sound.to.haptics.haptics.TransientAnalysis
-import com.sound.to.haptics.haptics.TransientAudioAnalyzer
-import com.sound.to.haptics.haptics.TransientHapticRenderer
 import com.sound.to.haptics.haptics.loadLayeredHapticAnalysis
 import com.sound.to.haptics.haptics.loadOnsetEvents
-import com.sound.to.haptics.haptics.loadTransientAnalysis
 import com.sound.to.haptics.haptics.saveTo
 import com.sound.to.haptics.library.HapticLibrary
 import com.sound.to.haptics.library.HapticSong
@@ -50,6 +46,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -58,7 +55,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
-enum class ConversionStage { IDLE, COPYING, ANALYZING, EXTRACTING, BUILDING, OPTIMIZING, SUCCESS, ERROR }
+enum class ConversionStage { IDLE, COPYING, ANALYZING, EXTRACTING, BUILDING, SEPARATING, OPTIMIZING, SUCCESS, ERROR }
 
 data class PlayerState(
     val isPlaying: Boolean = false,
@@ -79,13 +76,18 @@ data class UiState(
     val density: Float = 0.6f,
     val hapticPreviewEnabled: Boolean = true,
     val bluetoothDeviceConnected: Boolean = false,
+    val transientPlaying: Boolean = false,
+    val transientApplying: Boolean = false,
 )
 
 private enum class PlaybackSource { NONE, FILE, DEMO }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
-
     companion object {
+        @Suppress("DEPRECATION")
+        private const val SCO_STATE_UPDATED = AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED
+        private const val DEMO_ID = "demo"
+        private const val DEMO_ARTIST = "Apple Music Haptics audio 2026 iOS 26"
         private const val TAG = "SoundToHaptics"
     }
 
@@ -101,14 +103,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var hapticOnlyPlayer: MediaPlayer? = null
     private var progressJob: Job? = null
 
-    private val transientRenderer by lazy { TransientHapticRenderer(getApplication<Application>()) }
     private var currentOnsetEvents: List<OnsetEvent> = emptyList()
     private var currentLayerAnalysis: LayeredHapticAnalysis? = null
-    private var currentTransientAnalysis: TransientAnalysis? = null
 
     private var currentHapticFile: String? = null
     private var currentPlaybackSource = PlaybackSource.NONE
     private var currentPlaybackPath: String? = null
+
+    fun currentAudioFile(): File? = (currentPlaybackPath ?: currentHapticFile)?.let(::File)?.takeIf { it.isFile }
+        ?: File(getApplication<Application>().filesDir, "demo/Every End.ogg").takeIf { currentPlaybackSource == PlaybackSource.DEMO }
+
+    fun livePositionMs(): Long = runCatching { mediaPlayer?.currentPosition?.toLong() }.getOrNull() ?: 0L
     private var activeLibrarySong: HapticSong? = null
     private var pendingSourceName: String = "Haptic track"
     private var conversionJob: Job? = null
@@ -125,14 +130,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val bluetoothReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-
                 AudioManager.ACTION_AUDIO_BECOMING_NOISY -> {
                     pausePlaybackForRouteLoss()
                     refreshBluetoothState()
                 }
                 BluetoothDevice.ACTION_ACL_CONNECTED,
                 BluetoothDevice.ACTION_ACL_DISCONNECTED,
-                AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED -> {
+                SCO_STATE_UPDATED -> {
                     refreshBluetoothState()
                 }
             }
@@ -142,14 +146,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun pausePlaybackForRouteLoss() {
         if (mediaPlayer?.isPlaying != true && hapticOnlyPlayer?.isPlaying != true) return
         try { mediaPlayer?.pause() } catch (_: Exception) {}
-        try { hapticOnlyPlayer?.pause() } catch (_: Exception) {}
-        transientRenderer.stop()
+        com.sound.to.haptics.haptics.HapticLegSync.pauseIfPlaying(hapticOnlyPlayer)
         _uiState.update { it.copy(playerState = it.playerState.copy(isPlaying = false)) }
         progressJob?.cancel()
     }
 
-    init {
+    private var transientJob: Job? = null
 
+    private fun prepareTransientThenPlay(song: HapticSong, separate: Boolean) {
+        transientJob?.cancel()
+        val context = getApplication<Application>().applicationContext
+        transientJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    conversionStage = if (separate) ConversionStage.SEPARATING else ConversionStage.BUILDING,
+                    progress = 0f, selectedSourceName = if (song.id == DEMO_ID) song.artist else song.title, errorMessage = null,
+                )
+            }
+            val s = AppSettings.state.value
+            val ok = if (separate) {
+                com.sound.to.haptics.haptics.stems.TransientTrack.build(
+                    context, song.file, frontPairOnly = true, continuousOgg = song.file, mix = s.transientMix, strength = s.hapticStrength,
+                ) { p -> _uiState.update { it.copy(progress = p) } }
+            } else {
+                com.sound.to.haptics.haptics.stems.TransientTrack.render(context, song.file, s.transientMix, s.hapticStrength)
+            }
+            if (ok) {
+                _uiState.update { it.copy(conversionStage = ConversionStage.SUCCESS, progress = 1f) }
+                playFromFile(song.filePath, song)
+            } else {
+                _uiState.update {
+                    it.copy(
+                        conversionStage = ConversionStage.ERROR,
+                        errorMessage = "Transient haptics couldn't be prepared for this song. Close other apps to free memory, or switch to Continuous.",
+                    )
+                }
+            }
+        }
+    }
+
+    private var transientRenderJob: Job? = null
+
+    private fun applyTransientMix() {
+        if (!_uiState.value.transientPlaying) return
+        val song = activeLibrarySong ?: return
+        transientRenderJob?.cancel()
+        transientRenderJob = viewModelScope.launch {
+            _uiState.update { it.copy(transientApplying = true) }
+            delay(400)
+            val s = AppSettings.state.value
+            val ok = try {
+                com.sound.to.haptics.haptics.stems.TransientTrack.render(getApplication(), song.file, s.transientMix, s.hapticStrength)
+            } finally {
+                if (transientRenderJob?.isActive != true || transientRenderJob === coroutineContext[Job]) {
+                    _uiState.update { it.copy(transientApplying = false) }
+                }
+            }
+            if (!ok || activeLibrarySong !== song || !_uiState.value.transientPlaying) return@launch
+            val p = mediaPlayer ?: return@launch
+            val pos = runCatching { p.currentPosition.takeIf { it < p.duration - 250 } ?: 0 }.getOrDefault(0)
+            val wasPlaying = runCatching { p.isPlaying }.getOrDefault(false)
+            playFromFile(song.filePath, song)
+            seekTo(pos)
+            if (!wasPlaying) stopPlayback()
+        }
+    }
+
+    init {
+        viewModelScope.launch {
+            AppSettings.state
+                .map { it.transientMix to it.hapticStrength }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { applyTransientMix() }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             _librarySongs.value = library.scan()
         }
@@ -178,7 +248,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .map { it.hapticEngine }
                 .distinctUntilChanged()
                 .collect {
-
                     val player = mediaPlayer ?: return@collect
                     if (currentPlaybackSource != PlaybackSource.FILE) return@collect
                     val path = currentPlaybackPath ?: return@collect
@@ -195,7 +264,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
             addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                addAction(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
+                addAction(SCO_STATE_UPDATED)
             }
         }
         application.registerReceiver(bluetoothReceiver, filter)
@@ -243,13 +312,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onFileSelected(uri: Uri) {
-
         cancelActiveConversion()
         startConversion(uri, conversionGeneration)
     }
 
     fun cancelConversion() {
         cancelActiveConversion()
+        transientJob?.cancel()
+        transientJob = null
         _uiState.update {
             it.copy(
                 conversionStage = ConversionStage.IDLE,
@@ -299,7 +369,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 activeInputFile = inputFile
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(sourceUri)?.use { src ->
-                        FileOutputStream(inputFile!!).use { dst -> src.copyTo(dst) }
+                        FileOutputStream(inputFile).use { dst -> src.copyTo(dst) }
                     } ?: throw IllegalStateException("Could not read source file")
                 }
                 if (generation != conversionGeneration) return@launch
@@ -312,7 +382,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 outputFile = File(context.cacheDir, "converted_${System.currentTimeMillis()}.ogg")
                 activeOutputFile = outputFile
-                performFFmpegConversion(inputFile!!, outputFile!!, _uiState.value, sourceName, generation)
+                performFFmpegConversion(inputFile, outputFile, _uiState.value, sourceName, generation)
             } catch (e: CancellationException) {
                 inputFile?.delete()
                 outputFile?.delete()
@@ -365,19 +435,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sourceName: String = pendingSourceName,
         generation: Long,
     ) {
-
-        val graph =
-            "[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,asplit=2[a1][a2];" +
-                    "[a1]aresample=44100:resampler=soxr:precision=28,asetpts=N/SR/TB," +
-                    "aformat=sample_fmts=fltp:channel_layouts=stereo[a_sync];" +
-                    HapticAudioShaping.filterChain(s.sensitivity, s.bassBoost, s.density, "[a2]", "[h]") + ";" +
-
-                    "[a_sync][h]join=inputs=2:channel_layout=3.0:" +
-                    "map=0.0-FL|0.1-FR|1.0-FC[out]"
+        val graph = HapticLayout.CONTINUOUS_GRAPH
 
         val cmd = "-y -i \"${input.absolutePath}\" -vn -filter_complex \"$graph\" " +
                 "-map \"[out]\" -map_metadata 0 -ar 44100 -c:a libvorbis -q:a 10 " +
-                "-metadata ANDROID_HAPTIC=1 " +
+                "${HapticLayout.CONTINUOUS_TAG_ARGS} " +
                 "-metadata title=\"Sound To Haptics\" -shortest \"${output.absolutePath}\""
 
         Log.d("SoundToHaptics", "FFmpeg source-faithful stereo + bass haptic channel")
@@ -408,7 +470,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             currentLayerAnalysis = analyzeLayersOrEmpty(input, s.bassBoost, s.density)
                             currentOnsetEvents = currentLayerAnalysis?.events.orEmpty()
 
-                            currentTransientAnalysis = analyzeTransientOrEmpty(input, s.bassBoost, s.density)
                             if (generation != conversionGeneration) {
                                 input.delete()
                                 output.delete()
@@ -433,13 +494,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             currentLayerAnalysis?.let { analysis ->
                                 withContext(Dispatchers.IO) { analysis.saveTo(song.layerFile) }
                             }
-                            currentTransientAnalysis?.let { analysis ->
-                                withContext(Dispatchers.IO) { analysis.saveTo(song.transientFile) }
-                            }
                             if (currentOnsetEvents.isNotEmpty()) {
-
                                 withContext(Dispatchers.IO) { currentOnsetEvents.saveTo(song.onsetFile) }
                             }
+                            withContext(Dispatchers.IO) { saveCover(input, song.coverFile) }
                             input.delete()
                             output.delete()
                             activeInputFile = null
@@ -501,6 +559,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             activeConversionCanceller = { session.cancel() }
         } else {
             session.cancel()
+        }
+    }
+
+    private fun saveCover(source: File, target: File) {
+        runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(source.absolutePath)
+                retriever.embeddedPicture?.takeIf { it.isNotEmpty() }?.let(target::writeBytes)
+            } finally {
+                retriever.release()
+            }
         }
     }
 
@@ -587,8 +657,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             currentPlaybackSource = PlaybackSource.NONE
             currentLayerAnalysis = null
             currentOnsetEvents = emptyList()
-            currentTransientAnalysis = null
-            _uiState.update { it.copy(conversionStage = ConversionStage.IDLE, errorMessage = null, playerState = PlayerState()) }
+                _uiState.update { it.copy(conversionStage = ConversionStage.IDLE, errorMessage = null, playerState = PlayerState()) }
         }
         viewModelScope.launch(Dispatchers.IO) {
             library.delete(song)
@@ -605,7 +674,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         currentPlaybackSource = PlaybackSource.NONE
         currentLayerAnalysis = null
         currentOnsetEvents = emptyList()
-        currentTransientAnalysis = null
         _uiState.update { it.copy(conversionStage = ConversionStage.IDLE, errorMessage = null, playerState = PlayerState()) }
         viewModelScope.launch(Dispatchers.IO) {
             library.clear()
@@ -650,44 +718,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun analyzeTransientOrEmpty(sourceFile: File, bassEmphasis: Float, density: Float): TransientAnalysis? {
-        val context = getApplication<Application>().applicationContext
-        val analysisPcm = File(context.cacheDir, "transient_analysis_${System.currentTimeMillis()}.pcm")
-        return try {
-            val cmd = "-y -i \"${sourceFile.absolutePath}\" -vn -ac 2 -ar 44100 -f s16le \"${analysisPcm.absolutePath}\""
-            val success = withContext(Dispatchers.Default) {
-                suspendCancellableCoroutine<Boolean> { cont ->
-                    val session = FFmpegKit.executeAsync(cmd) { result ->
-                        if (cont.isActive) cont.resume(ReturnCode.isSuccess(result.returnCode))
-                    }
-                    cont.invokeOnCancellation { session.cancel() }
-                }
-            }
-            if (!success) {
-                Log.e(TAG, "Transient analysis decode failed")
-                null
-            } else {
-                withContext(Dispatchers.Default) {
-                    TransientAudioAnalyzer.analyze(
-                        analysisPcm,
-                        sampleRate = 44100,
-                        channelCount = 2,
-                        bassEmphasis = bassEmphasis,
-                        hapticDensity = density,
-                    )
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Transient analysis failed", e)
-            null
-        } finally {
-            analysisPcm.delete()
-        }
-    }
-
     fun playFromFile(path: String, song: HapticSong? = activeLibrarySong) {
+        val source = File(path)
+        if (source.exists() && !HapticLayout.isContinuousCurrent(source)) {
+            releaseAllPlayers()
+            viewModelScope.launch {
+                if (HapticLayout.upgradeContinuous(source)) playFromFile(path, song)
+                else reportPlaybackError("This saved track couldn't be updated to the new haptic layout. Re-import the original audio.")
+            }
+            return
+        }
         currentPlaybackSource = PlaybackSource.FILE
         currentPlaybackPath = path
         activeLibrarySong = song ?: library.findByPath(path)
@@ -699,19 +739,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ?: activeLibrarySong?.let { loadOnsetEvents(it.onsetFile).orEmpty() }
             ?: emptyList()
 
-        currentTransientAnalysis = activeLibrarySong?.let { loadTransientAnalysis(it.transientFile) }
+        val song = activeLibrarySong
+        val transient = song != null && isTransientEngineActive()
+        if (transient) {
+            val s = AppSettings.state.value
+            if (!com.sound.to.haptics.haptics.stems.TransientTrack.isCurrent(song.file, s.transientMix, s.hapticStrength)) {
+                releaseAllPlayers()
+                prepareTransientThenPlay(song, separate = !com.sound.to.haptics.haptics.stems.TransientTrack.hasStems(song.file))
+                return
+            }
+        }
+        val playPath = if (transient) com.sound.to.haptics.haptics.stems.TransientTrack.oggFor(song.file).absolutePath else path
+        _uiState.update { it.copy(transientPlaying = transient) }
         refreshBluetoothState()
         releaseAllPlayers()
         try {
-            if (_uiState.value.bluetoothDeviceConnected) startBluetoothSplitPlayback(path)
-            else startStandardPlayback(path)
+            if (_uiState.value.bluetoothDeviceConnected) startBluetoothSplitPlayback(playPath)
+            else startStandardPlayback(playPath)
         } catch (e: Exception) {
             reportPlaybackError("This haptic track could not be played on the current audio route.", e)
         }
     }
 
     private fun startStandardPlayback(path: String) {
-
         mediaPlayer = MediaPlayer().apply {
             setAudioAttributes(buildHapticAudioAttributes())
             setDataSource(path)
@@ -724,8 +774,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 true
             }
             setOnCompletionListener {
-                hapticOnlyPlayer?.let { try { it.pause() } catch (_: Exception) {} }
-                transientRenderer.stop()
+                com.sound.to.haptics.haptics.HapticLegSync.pauseIfPlaying(hapticOnlyPlayer)
                 onPlaybackFinished()
             }
             prepare()
@@ -733,10 +782,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         hapticOnlyPlayer = null
         onPlaybackStarted()
-        if (isTransientEngineActive() && _uiState.value.hapticPreviewEnabled) {
-            transientRenderer.load(currentTransientAnalysis)
-            transientRenderer.start { mediaPlayer?.currentPosition ?: 0 }
-        }
     }
 
     private fun startBluetoothSplitPlayback(path: String) {
@@ -775,42 +820,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 true
             }
             setOnCompletionListener {
-                hapticOnlyPlayer?.let { try { it.pause() } catch (_: Exception) {} }
+                com.sound.to.haptics.haptics.HapticLegSync.pauseIfPlaying(hapticOnlyPlayer)
                 onPlaybackFinished()
             }
         }
 
-        hapticOnlyPlayer = MediaPlayer().apply {
-            setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .apply {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            setHapticChannelsMuted(false)
-                        }
-                    }
-                    .build()
-            )
-            setDataSource(path)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && speaker != null) {
-                val routed = setPreferredDevice(speaker)
-                Log.d(TAG, "Haptic player setPreferredDevice(speaker) succeeded=$routed")
-            } else {
-                Log.w(TAG, "No built-in speaker device found — haptic player will use default routing, which may follow the Bluetooth device instead")
-            }
-            prepare()
-            setOnErrorListener { _, what, extra ->
-                reportPlaybackError("The haptic OGG channel could not play on the phone route (decoder error $what/$extra).")
-                true
-            }
-
-            val strength = AppSettings.state.value.hapticStrength.coerceIn(0f, 1f)
-            setVolume(0.08f * strength, 0.08f * strength)
-        }
-
+        hapticOnlyPlayer = null
         mediaPlayer?.start()
-        mainHandler.postDelayed({ hapticOnlyPlayer?.start() }, 16)
+        val main = mediaPlayer
+        viewModelScope.launch {
+            val hapticOnly = HapticLayout.makeHapticOnly(getApplication(), File(path)) ?: return@launch
+            if (mediaPlayer !== main || main == null || hapticOnlyPlayer != null) return@launch
+            val leg = runCatching {
+                MediaPlayer().apply {
+                    setAudioAttributes(buildHapticAudioAttributes())
+                    setDataSource(hapticOnly.absolutePath)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && speaker != null) setPreferredDevice(speaker)
+                    setOnErrorListener { _, what, extra ->
+                        Log.e(TAG, "haptic leg failed (decoder error $what/$extra)")
+                        true
+                    }
+                    prepare()
+                }
+            }.onFailure { Log.w(TAG, "haptic leg failed to prepare", it) }.getOrNull() ?: return@launch
+            hapticOnlyPlayer = leg
+            com.sound.to.haptics.haptics.HapticLegSync.startAligned(main, leg)
+            com.sound.to.haptics.haptics.HapticLegSync.follow(main, leg) { mediaPlayer === main && hapticOnlyPlayer === leg }
+        }
         onPlaybackStarted()
     }
 
@@ -825,6 +861,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playDemo() {
+        if (AppSettings.state.value.hapticEngine == HapticEngine.TRANSIENT &&
+            com.sound.to.haptics.haptics.stems.StemModel.isReady(getApplication())
+        ) {
+            playDemoTransient()
+            return
+        }
         releaseAllPlayers()
         try {
             currentPlaybackSource = PlaybackSource.DEMO
@@ -832,7 +874,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             activeLibrarySong = null
             currentOnsetEvents = emptyList()
             currentLayerAnalysis = null
-            currentTransientAnalysis = null
+            _uiState.update { it.copy(transientPlaying = false) }
             startDemoPlayback()
             _uiState.update { it.copy(conversionStage = ConversionStage.SUCCESS, errorMessage = null) }
         } catch (e: Exception) {
@@ -847,10 +889,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun playDemoTransient() {
+        val ctx = getApplication<Application>()
+        val file = File(ctx.filesDir, "demo/Every End.ogg")
+        if (file.length() == 0L) {
+            val ok = runCatching {
+                file.parentFile?.mkdirs()
+                ctx.assets.open("Exported.ogg").use { input -> file.outputStream().use { input.copyTo(it) } }
+            }.isSuccess
+            if (!ok) { reportPlaybackError("The demo track could not be prepared for Transient."); return }
+        }
+        val song = HapticSong(
+            id = DEMO_ID, title = "Demo", originalName = "Demo",
+            artist = DEMO_ARTIST, filePath = file.absolutePath,
+        )
+        playFromFile(file.absolutePath, song)
+        _uiState.update { if (it.conversionStage == ConversionStage.IDLE) it.copy(conversionStage = ConversionStage.SUCCESS, errorMessage = null) else it }
+    }
+
     private fun startDemoPlayback(position: Int = 0, autoStart: Boolean = true) {
         val ctx = getApplication<Application>().applicationContext
+        val demoCopy = File(ctx.filesDir, "demo/Every End.ogg")
+        if (demoCopy.length() == 0L) viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                demoCopy.parentFile?.mkdirs()
+                val staging = File(demoCopy.parentFile, "Every End.ogg.part")
+                ctx.assets.open("Exported.ogg").use { input -> staging.outputStream().use { input.copyTo(it) } }
+                staging.renameTo(demoCopy)
+            }
+        }
         mediaPlayer = MediaPlayer().apply {
-
             setAudioAttributes(buildHapticAudioAttributes())
             val afd = ctx.assets.openFd("Exported.ogg")
             setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
@@ -861,7 +929,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 true
             }
             setOnCompletionListener {
-                hapticOnlyPlayer?.let { try { it.pause() } catch (_: Exception) {} }
+                com.sound.to.haptics.haptics.HapticLegSync.pauseIfPlaying(hapticOnlyPlayer)
                 onPlaybackFinished()
             }
 
@@ -874,18 +942,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun isTransientEngineActive(): Boolean {
-        if (_uiState.value.bluetoothDeviceConnected) return false
         if (currentPlaybackSource != PlaybackSource.FILE) return false
-        val ctx = getApplication<Application>()
         return AppSettings.state.value.hapticEngine == HapticEngine.TRANSIENT &&
-            TransientHapticRenderer.isSupported(ctx)
+            com.sound.to.haptics.haptics.stems.StemModel.isReady(getApplication())
     }
 
     private fun buildNeutralAudioAttributes() = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
         .apply {
-
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 setHapticChannelsMuted(true)
             }
@@ -897,7 +962,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
         .apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-
                 setHapticChannelsMuted(!_uiState.value.hapticPreviewEnabled)
             }
         }
@@ -910,8 +974,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isPlaying = isPlaying,
                 duration = p.duration,
                 currentPosition = p.currentPosition,
-                fileName = if (isDemo) "Every End" else activeLibrarySong?.title ?: "Haptic Track",
-                artist = if (isDemo) "Sound To Haptics" else activeLibrarySong?.artist ?: "Imported audio",
+                fileName = if (isDemo) "Demo" else activeLibrarySong?.title ?: "Haptic Track",
+                artist = if (isDemo) DEMO_ARTIST else activeLibrarySong?.artist ?: "Imported audio",
             ))
         }
         if (isPlaying) startProgressTracker()
@@ -933,7 +997,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun stopPlayback() {
         mediaPlayer?.takeIf { it.isPlaying }?.pause()
         hapticOnlyPlayer?.takeIf { it.isPlaying }?.pause()
-        transientRenderer.stop()
         _uiState.update { it.copy(playerState = it.playerState.copy(isPlaying = false)) }
     }
 
@@ -941,15 +1004,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val p = mediaPlayer ?: return
         if (p.isPlaying) {
             p.pause()
-            hapticOnlyPlayer?.pause()
-            transientRenderer.stop()
+            com.sound.to.haptics.haptics.HapticLegSync.pauseIfPlaying(hapticOnlyPlayer)
             _uiState.update { it.copy(playerState = it.playerState.copy(isPlaying = false)) }
         } else {
             p.start()
             hapticOnlyPlayer?.let { if (!it.isPlaying) it.start() }
-            if (isTransientEngineActive() && _uiState.value.hapticPreviewEnabled) {
-                transientRenderer.start { mediaPlayer?.currentPosition ?: 0 }
-            }
             _uiState.update { it.copy(playerState = it.playerState.copy(isPlaying = true)) }
             startProgressTracker()
         }
@@ -957,8 +1016,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun seekTo(pos: Int) {
         mediaPlayer?.seekTo(pos)
-        hapticOnlyPlayer?.seekTo(pos)
-        transientRenderer.notifySeek(pos)
+        val main = mediaPlayer
+        hapticOnlyPlayer?.let { leg ->
+            if (main != null) viewModelScope.launch {
+                kotlinx.coroutines.withTimeoutOrNull(1_500L) {
+                    while (kotlin.math.abs(runCatching { main.currentPosition }.getOrDefault(pos) - pos) > 300) delay(20)
+                }
+                com.sound.to.haptics.haptics.HapticLegSync.startAligned(main, leg)
+            }
+        }
         _uiState.update { it.copy(playerState = it.playerState.copy(currentPosition = pos)) }
     }
 
@@ -987,7 +1053,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun onPlaybackFinished() {
         progressJob?.cancel()
         progressJob = null
-        transientRenderer.stop()
         _uiState.update { it.copy(playerState = it.playerState.copy(isPlaying = false, currentPosition = 0)) }
     }
 
@@ -998,9 +1063,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeLibrarySong = null
         currentLayerAnalysis = null
         currentOnsetEvents = emptyList()
-        currentTransientAnalysis = null
         _uiState.update {
             it.copy(
+                transientPlaying = false,
                 conversionStage = ConversionStage.IDLE,
                 progress = 0f,
                 selectedSourceName = null,
@@ -1011,7 +1076,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateSensitivity(v: Float) {
-
         AppSettings.setHapticStrength(v)
         _uiState.update { it.copy(sensitivity = v.coerceIn(0f, 1f)) }
     }
@@ -1053,18 +1117,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun releaseAllPlayers() {
         progressJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
-        transientRenderer.stop()
         try { mediaPlayer?.release() } catch (_: Exception) {}
         mediaPlayer = null
         try { hapticOnlyPlayer?.release() } catch (_: Exception) {}
         hapticOnlyPlayer = null
     }
 
+    private val hapticGuardJob = viewModelScope.launch { com.sound.to.haptics.haptics.HapticGuard.rekicks.collect { rekickHaptics() } }
+
+    private fun rekickHaptics() {
+        val carrier = hapticOnlyPlayer ?: mediaPlayer ?: return
+        if (!runCatching { carrier.isPlaying }.getOrDefault(false)) return
+        runCatching {
+            carrier.pause()
+            carrier.start()
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
+        hapticGuardJob.cancel()
         cancelActiveConversion()
         try { getApplication<Application>().unregisterReceiver(bluetoothReceiver) } catch (_: Exception) {}
         releaseAllPlayers()
-        transientRenderer.release()
     }
 }
