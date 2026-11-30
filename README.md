@@ -15,7 +15,6 @@
   <img alt="GitHub Stars" src="https://img.shields.io/github/stars/RNDMBG/Sound-To-Haptics?style=for-the-badge" />
   <img alt="GitHub Forks" src="https://img.shields.io/github/forks/RNDMBG/Sound-To-Haptics?style=for-the-badge" />
   <img alt="GitHub Issues" src="https://img.shields.io/github/issues/RNDMBG/Sound-To-Haptics?style=for-the-badge" />
-  <img alt="GitHub License" src="https://img.shields.io/github/license/RNDMBG/Sound-To-Haptics?style=for-the-badge" />
   <img alt="Android" src="https://img.shields.io/badge/Platform-Android-green?style=for-the-badge" />
   <img alt="Min SDK" src="https://img.shields.io/badge/Android%20SDK-28%2B-blue?style=for-the-badge" />
 </p>
