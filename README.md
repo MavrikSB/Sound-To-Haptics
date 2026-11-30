@@ -20,7 +20,7 @@
   <img alt="Min SDK" src="https://img.shields.io/badge/Android%20SDK-28%2B-blue?style=for-the-badge" />
 </p>
 
-<p><b>Sound-To-Haptics is an Android application that converts any audio into format immersive haptic feedback by generating Android-compatible haptic audio files.</b></p>
+<p><b>Sound-To-Haptics is an Android application that converts any audio into haptic feedback by generating Android-compatible haptic audio files.</b></p>
 
 </div>
 
@@ -61,7 +61,7 @@ The Haptics Labs Kotlin Library plays the generated haptic track alongside the a
 
 ## Rust
 
-Sound-To-Haptics runs its heaviest number-crunching in a small native Rust library, while the interface, player and haptics engine stay in Kotlin.
+Sound-To-Haptics runs its heaviest operations in a small native Rust library, while the interface, player and haptics engine stay in Kotlin.
 
 <table>
 <tr>
@@ -356,7 +356,7 @@ This project wouldn't be possible without the people and libraries that helped m
 * **HapticLabs Kotlin Library** — Haptic playback functionality
 * **Google Haptic Audio / Haptic Playback Library** — Haptic playback and audio to haptic integration
 * **FFmpeg** — Audio processing and conversion
-* **BitChord** — YouTube Music client pre-bundled with the app
+* **BitChord** — YouTube Music client pre-bundled with the app, huge credits for their source code helping this app be possible.
 
 </td>
 <td width="50%" valign="top">
