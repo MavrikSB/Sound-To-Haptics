@@ -34,10 +34,10 @@
 
 ## Features
 
-- Convert MP3 files into Android-compatible haptic tracks using the OGG Haptic support.
+- Convert any audio file into Android-compatible haptic tracks using the OGG Haptic support.
 - Automatic audio conversion using FFmpeg.
 - Synchronized haptic playback using the Haptics Labs Kotlin Library.
-- Comes with the BitChord YouTube Music client pre-bundled, so you can stream songs and feel them as haptics.
+- Comes with BitChord (YouTube Music client) pre-bundled, so you can stream songs and feel them as haptics.
 
 ## How It Works
 
@@ -47,7 +47,7 @@ Sound-To-Haptics combines two libraries:
 <tr>
 <td width="50%" valign="top">
 
-FFmpeg converts MP3 audio into an OGG file while embedding the required "ANDROID_HAPTIC" metadata.
+FFmpeg converts any audio format into an OGG file while embedding the required "ANDROID_HAPTIC" metadata.
 
 </td>
 <td width="50%" valign="top">
