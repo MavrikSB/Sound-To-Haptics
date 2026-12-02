@@ -94,7 +94,7 @@ Sound-To-Haptics requires an Android device that supports Android's haptic playb
 ## Requirements
 
 - Android device with a supported haptic actuator.
-- Android version that supports haptic-enabled OGG playback (preferably Android 11 and up).
+- Android version that supports haptic-enabled OGG playback (preferably Android 13 and up).
 
 > [!NOTE]
 > Compatibility depends on the manufacturer, not all of the devices written down on the list below have been tested, but from what is known, these devices should work. The list bellow is carefully edited everyday to ensure it stays up-to-date.
