@@ -365,7 +365,6 @@ This project wouldn't be possible without the people and libraries that helped m
 * **MavrikSB** — Current developer
 * **kon39892-svg** — README revisor
 * **ConsciousBone** — Device testing
-* **Claude** — Trained AI Stem Splitter on multiple audio files downloaded with CC0 license
 
 </td>
 </tr>
