@@ -15,7 +15,6 @@
   <img alt="GitHub Stars" src="https://img.shields.io/github/stars/RNDMBG/Sound-To-Haptics?style=for-the-badge" />
   <img alt="GitHub Forks" src="https://img.shields.io/github/forks/RNDMBG/Sound-To-Haptics?style=for-the-badge" />
   <img alt="GitHub Issues" src="https://img.shields.io/github/issues/RNDMBG/Sound-To-Haptics?style=for-the-badge" />
-  <img alt="GitHub License" src="https://img.shields.io/github/license/RNDMBG/Sound-To-Haptics?style=for-the-badge" />
   <img alt="Android" src="https://img.shields.io/badge/Platform-Android-green?style=for-the-badge" />
   <img alt="Min SDK" src="https://img.shields.io/badge/Android%20SDK-28%2B-blue?style=for-the-badge" />
 </p>
@@ -35,10 +34,10 @@
 
 ## Features
 
-- Convert MP3 files into Android-compatible haptic tracks using the OGG Haptic support.
+- Convert any audio file into Android-compatible haptic tracks using the OGG Haptic support.
 - Automatic audio conversion using FFmpeg.
 - Synchronized haptic playback using the Haptics Labs Kotlin Library.
-- Comes with the BitChord YouTube Music client pre-bundled, so you can stream songs and feel them as haptics.
+- Comes with BitChord (YouTube Music client) pre-bundled, so you can stream songs and feel them as haptics.
 
 ## How It Works
 
@@ -48,7 +47,7 @@ Sound-To-Haptics combines two libraries:
 <tr>
 <td width="50%" valign="top">
 
-FFmpeg converts MP3 audio into an OGG file while embedding the required "ANDROID_HAPTIC" metadata.
+FFmpeg converts any audio format into an OGG file while embedding the required "ANDROID_HAPTIC" metadata.
 
 </td>
 <td width="50%" valign="top">
@@ -95,7 +94,7 @@ Sound-To-Haptics requires an Android device that supports Android's haptic playb
 ## Requirements
 
 - Android device with a supported haptic actuator.
-- Android version that supports haptic-enabled OGG playback (preferably Android 11 and up).
+- Android version that supports haptic-enabled OGG playback (preferably Android 13 and up).
 
 > [!NOTE]
 > Compatibility depends on the manufacturer, not all of the devices written down on the list below have been tested, but from what is known, these devices should work. The list bellow is carefully edited everyday to ensure it stays up-to-date.
@@ -366,7 +365,6 @@ This project wouldn't be possible without the people and libraries that helped m
 * **MavrikSB** — Current developer
 * **kon39892-svg** — README revisor
 * **ConsciousBone** — Device testing
-* **Claude** — Trained AI Stem Splitter on multiple audio files downloaded with CC0 license
 
 </td>
 </tr>
