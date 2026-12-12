@@ -108,17 +108,17 @@ fun RootScreen() {
     val appSettings by AppSettings.state.collectAsState()
     var interactionToken by remember { mutableIntStateOf(0) }
 
-    fun stopLeavingTab(leaving: Int) {
-        when (leaving) {
-            OFFLINE_TAB_INDEX -> offlineViewModel.stopPlayback()
-            BITCHORD_TAB_INDEX -> bitChordViewModel.stopAll()
+    fun stopOtherPlayer(entering: Int) {
+        when (entering) {
+            OFFLINE_TAB_INDEX -> bitChordViewModel.stopAll()
+            BITCHORD_TAB_INDEX -> offlineViewModel.stopPlayback()
         }
     }
 
     fun navigateTo(index: Int) {
         if (index == selectedTab) return
         navForward = index > selectedTab
-        stopLeavingTab(selectedTab)
+        stopOtherPlayer(index)
         tabStack.add(index)
         selectedTab = index
         interactionToken++
@@ -128,9 +128,9 @@ fun RootScreen() {
     PredictiveBackHandler(enabled = canGoBack) { progress ->
         progress.collect { event -> backProgress.snapTo(event.progress) }
         if (tabStack.size > 1) {
-            val leaving = tabStack.removeAt(tabStack.lastIndex)
+            tabStack.removeAt(tabStack.lastIndex)
             navForward = false
-            stopLeavingTab(leaving)
+            stopOtherPlayer(tabStack.last())
             selectedTab = tabStack.last()
         }
         backProgress.snapTo(0f)
@@ -232,6 +232,7 @@ fun RootScreen() {
                         backdrop = rootBackdrop,
                     )
                 }
+                PcPromptHost()
                 CompositionLocalProvider(LocalAppBackdrop provides rootBackdrop) { GlassOverlayHost() }
             }
 

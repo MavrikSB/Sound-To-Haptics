@@ -14,10 +14,25 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.util.fastCoerceIn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+
+object GlassPointers {
+    private val held = HashSet<PointerId>()
+
+    fun claim(id: PointerId) {
+        held += id
+    }
+
+    fun release(id: PointerId?) {
+        if (id != null) held -= id
+    }
+
+    fun claimed(id: PointerId): Boolean = id in held
+}
 
 class InteractiveHighlight(
     val animationScope: CoroutineScope,
@@ -34,6 +49,7 @@ class InteractiveHighlight(
         Animatable(Offset.Zero, Offset.VectorConverter, Offset.VisibilityThreshold)
 
     private var startPosition = Offset.Zero
+    private var pointer: PointerId? = null
     val pressProgress: Float get() = pressProgressAnimation.value
     val offset: Offset get() = positionAnimation.value - startPosition
 
@@ -95,6 +111,9 @@ half4 main(float2 coord) {
         Modifier.pointerInput(animationScope) {
             inspectDragGestures(
                 onDragStart = { down ->
+                    GlassPointers.release(pointer)
+                    pointer = down.id
+                    GlassPointers.claim(down.id)
                     startPosition = down.position
                     animationScope.launch {
                         launch { pressProgressAnimation.animateTo(1f, pressProgressAnimationSpec) }
@@ -102,12 +121,16 @@ half4 main(float2 coord) {
                     }
                 },
                 onDragEnd = {
+                    GlassPointers.release(pointer)
+                    pointer = null
                     animationScope.launch {
                         launch { pressProgressAnimation.animateTo(0f, pressProgressAnimationSpec) }
                         launch { positionAnimation.animateTo(startPosition, positionAnimationSpec) }
                     }
                 },
                 onDragCancel = {
+                    GlassPointers.release(pointer)
+                    pointer = null
                     animationScope.launch {
                         launch { pressProgressAnimation.animateTo(0f, pressProgressAnimationSpec) }
                         launch { positionAnimation.animateTo(startPosition, positionAnimationSpec) }

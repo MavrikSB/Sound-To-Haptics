@@ -12,7 +12,11 @@ enum class AppIcon(val alias: String, val iconRes: Int, val label: String) {
     Monochrome("LauncherMono", R.mipmap.ic_launcher_mono, "Monochrome"),
     Silver("LauncherSilver", R.mipmap.ic_launcher_silver, "Silver"),
     NeonCyan("LauncherCyan", R.mipmap.ic_launcher_cyan, "Neon Cyan"),
-    NeonViolet("LauncherViolet", R.mipmap.ic_launcher_violet, "Neon Violet");
+    NeonViolet("LauncherViolet", R.mipmap.ic_launcher_violet, "Neon Violet"),
+    LiquidGlass("LauncherGlass", R.mipmap.ic_launcher_glass, "Liquid Glass"),
+    LiquidGlassDark("LauncherGlassDark", R.mipmap.ic_launcher_glass_dark, "Glass Dark"),
+    LiquidGlassClear("LauncherGlassClear", R.mipmap.ic_launcher_glass_clear, "Glass Clear"),
+    LiquidGlassClearDark("LauncherGlassClearDark", R.mipmap.ic_launcher_glass_clear_dark, "Glass Clear Dark");
 
     private fun component(context: Context) = ComponentName(context.packageName, "com.sound.to.haptics.$alias")
 

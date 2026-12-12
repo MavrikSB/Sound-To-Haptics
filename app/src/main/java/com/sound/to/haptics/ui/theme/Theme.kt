@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
@@ -35,7 +36,7 @@ fun HapticStudioTheme(
     CompositionLocalProvider(LocalLiquidGlass provides (themeStyle == ThemeStyle.LIQUID_GLASS)) {
         MaterialTheme(
             colorScheme = if (darkTheme) LiquidGlassDarkColors else LiquidGlassLightColors,
-            typography = LiquidGlassTypography,
+            typography = com.sound.to.haptics.ui.apple.appTypography(com.sound.to.haptics.settings.AppSettings.state.collectAsState().value.appFontLegacy),
             shapes = Shapes,
             content = content
         )

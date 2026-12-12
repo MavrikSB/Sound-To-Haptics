@@ -27,10 +27,28 @@ enum class ThemeStyle(val label: String, val description: String) {
 
 enum class HapticEngine(val label: String, val description: String) {
     CONTINUOUS("Continuous", "Smooth, always present texture"),
-    TRANSIENT("Transient (AI)", "Every drum hit, felt on its own, from AI-separated drums");
+    TRANSIENT("Transient", "Every hit felt on its own, with bass and melody textures");
 
     companion object {
         fun fromOrdinalSafe(ordinal: Int): HapticEngine = entries.getOrElse(ordinal) { CONTINUOUS }
+    }
+}
+
+enum class HapticsMode(val label: String, val description: String) {
+    FULL("Full Haptics", "Rhythm, beat and energy of the whole song"),
+    VOCALS("Vocals Only", "Vocals and vocal-like melodies");
+
+    companion object {
+        fun fromOrdinalSafe(ordinal: Int): HapticsMode = entries.getOrElse(ordinal) { FULL }
+    }
+}
+
+enum class TransientSource(val label: String, val description: String) {
+    DEVICE("On-device", "Fast frequency analysis on this phone"),
+    PC("PC", "AI stem separation on your computer");
+
+    companion object {
+        fun fromOrdinalSafe(ordinal: Int): TransientSource = entries.getOrElse(ordinal) { DEVICE }
     }
 }
 
@@ -81,6 +99,7 @@ data class AppSettingsState(
     val crossfadeSeconds: Int = 0,
     val skipSilence: Boolean = false,
     val downloadQuality: Int = -1,
+    val trackLengthToleranceSec: Int = 5,
     val sleepFadeOut: Boolean = true,
     val spatialAudio: Boolean = false,
     val showTotalDuration: Boolean = false,
@@ -95,6 +114,7 @@ data class AppSettingsState(
     val scrobbleMaxDelaySeconds: Int = 240,
     val listenBrainzToken: String = "",
     val glassTint: Float = 0.5f,
+    val onboarded: Boolean = true,
     val lyricsFromLrclib: Boolean = true,
     val lyricsFromYouTubeMusic: Boolean = true,
     val lyricsFromYouTubeCaptions: Boolean = true,
@@ -123,10 +143,18 @@ data class AppSettingsState(
     val exportDownloads: Boolean = false,
     val translationLanguage: String = "",
     val lyricsSourcesOff: Set<String> = emptySet(),
+    val lyricsSourceOrder: List<String> = emptyList(),
     val appLanguage: String = "",
     val signatureApiEnabled: Boolean = false,
     val signatureApiUrl: String = "",
     val dolbyAtmos: Boolean = true,
+    val transientSource: TransientSource = TransientSource.DEVICE,
+    val hapticsMode: HapticsMode = HapticsMode.FULL,
+    val hapticOffsetMs: Int = 0,
+    val pcHost: String = "",
+    val pcPort: Int = 47820,
+    val pcName: String = "",
+    val pcToken: String = "",
 )
 
 object AppSettings {
@@ -192,6 +220,7 @@ object AppSettings {
             crossfadeSeconds = prefs.getInt("crossfade_seconds", 0),
             skipSilence = prefs.getBoolean("skip_silence", false),
             downloadQuality = prefs.getInt("download_quality", -1),
+            trackLengthToleranceSec = prefs.getInt("track_length_tolerance_sec", 5).coerceIn(0, 10),
             sleepFadeOut = prefs.getBoolean("sleep_fade_out", true),
             spatialAudio = prefs.getBoolean("spatial_audio", false),
             showTotalDuration = prefs.getBoolean("show_total_duration", false),
@@ -206,6 +235,7 @@ object AppSettings {
             scrobbleMaxDelaySeconds = prefs.getInt("scrobble_max_delay_seconds", 240),
             listenBrainzToken = prefs.getString("listenbrainz_token", "").orEmpty(),
             glassTint = prefs.getFloat(KEY_GLASS_TINT, 0.5f),
+            onboarded = prefs.getBoolean("onboarded", prefs.all.isNotEmpty()),
             lyricsFromLrclib = prefs.getBoolean(KEY_LYRICS_LRCLIB, true),
             lyricsFromYouTubeMusic = prefs.getBoolean(KEY_LYRICS_YTM, true),
             lyricsFromYouTubeCaptions = prefs.getBoolean(KEY_LYRICS_CAPTIONS, true),
@@ -236,10 +266,18 @@ object AppSettings {
             exportDownloads = prefs.getBoolean("export_downloads", false),
             translationLanguage = prefs.getString("translation_language", "").orEmpty(),
             lyricsSourcesOff = prefs.getStringSet("lyrics_sources_off", emptySet()).orEmpty().toSet(),
+            lyricsSourceOrder = prefs.getString("lyrics_source_order", "").orEmpty().split(",").filter(String::isNotBlank),
             appLanguage = prefs.getString("app_language", "").orEmpty(),
             signatureApiEnabled = prefs.getBoolean("signature_api_enabled", false),
             signatureApiUrl = prefs.getString("signature_api_url", "").orEmpty(),
             dolbyAtmos = prefs.getBoolean("dolby_atmos", true),
+            transientSource = TransientSource.fromOrdinalSafe(prefs.getInt("transient_source", 0)),
+            hapticsMode = HapticsMode.fromOrdinalSafe(prefs.getInt("haptics_mode", 0)),
+            hapticOffsetMs = prefs.getInt("haptic_offset_ms", 0).coerceIn(-100, 100),
+            pcHost = prefs.getString("pc_host", "").orEmpty(),
+            pcPort = prefs.getInt("pc_port", 47820),
+            pcName = prefs.getString("pc_name", "").orEmpty(),
+            pcToken = prefs.getString("pc_token", "").orEmpty(),
         )
         initialized = true
     }
@@ -340,6 +378,7 @@ object AppSettings {
     fun setCrossfadeSeconds(v: Int) = update("crossfade_seconds", v) { it.copy(crossfadeSeconds = v) }
     fun setSkipSilence(v: Boolean) = update("skip_silence", v) { it.copy(skipSilence = v) }
     fun setDownloadQuality(v: Int) = update("download_quality", v) { it.copy(downloadQuality = v) }
+    fun setTrackLengthToleranceSec(v: Int) = v.coerceIn(0, 10).let { s -> update("track_length_tolerance_sec", s) { it.copy(trackLengthToleranceSec = s) } }
     fun setSleepFadeOut(v: Boolean) = update("sleep_fade_out", v) { it.copy(sleepFadeOut = v) }
     fun setSpatialAudio(v: Boolean) = update("spatial_audio", v) { it.copy(spatialAudio = v) }
     fun setShowTotalDuration(v: Boolean) = update("show_total_duration", v) { it.copy(showTotalDuration = v) }
@@ -353,6 +392,8 @@ object AppSettings {
     fun setScrobbleDelayPercent(v: Int) = update("scrobble_delay_percent", v) { it.copy(scrobbleDelayPercent = v) }
     fun setScrobbleMaxDelaySeconds(v: Int) = update("scrobble_max_delay_seconds", v) { it.copy(scrobbleMaxDelaySeconds = v) }
     fun setListenBrainzToken(v: String) = update("listenbrainz_token", v.trim()) { it.copy(listenBrainzToken = v.trim()) }
+    fun setOnboarded() = update("onboarded", true) { it.copy(onboarded = true) }
+
     fun setGlassTint(v: Float) = update(KEY_GLASS_TINT, v.coerceIn(0f, 1f)) { it.copy(glassTint = v.coerceIn(0f, 1f)) }
     fun setLyricsFromLrclib(v: Boolean) = update(KEY_LYRICS_LRCLIB, v) { it.copy(lyricsFromLrclib = v) }
     fun setLyricsFromYouTubeMusic(v: Boolean) = update(KEY_LYRICS_YTM, v) { it.copy(lyricsFromYouTubeMusic = v) }
@@ -383,7 +424,18 @@ object AppSettings {
     fun setSignatureApiEnabled(v: Boolean) = update("signature_api_enabled", v) { it.copy(signatureApiEnabled = v) }
     fun setSignatureApiUrl(v: String) = update("signature_api_url", v) { it.copy(signatureApiUrl = v) }
     fun setDolbyAtmos(v: Boolean) = update("dolby_atmos", v) { it.copy(dolbyAtmos = v) }
+    fun setTransientSource(v: TransientSource) = update("transient_source", v.ordinal) { it.copy(transientSource = v) }
+    fun setHapticsMode(v: HapticsMode) = update("haptics_mode", v.ordinal) { it.copy(hapticsMode = v) }
+    fun setHapticOffsetMs(v: Int) = v.coerceIn(-100, 100).let { ms -> update("haptic_offset_ms", ms) { it.copy(hapticOffsetMs = ms) } }
+
+    fun setPairedPc(host: String, port: Int, name: String, token: String) {
+        update("pc_host", host) { it.copy(pcHost = host) }
+        update("pc_port", port) { it.copy(pcPort = port) }
+        update("pc_name", name) { it.copy(pcName = name) }
+        update("pc_token", token) { it.copy(pcToken = token) }
+    }
     fun setLyricsSourcesOff(v: Set<String>) = update("lyrics_sources_off", v) { it.copy(lyricsSourcesOff = v) }
+    fun setLyricsSourceOrder(v: List<String>) = update("lyrics_source_order", v.joinToString(",")) { it.copy(lyricsSourceOrder = v) }
     fun setReduceDynamicBlur(v: Boolean) {
         update("reduce_dynamic_blur", v) { it.copy(reduceDynamicBlur = v) }
         if (v) update("high_performance_mode", false) { it.copy(highPerformanceMode = false) }
@@ -396,7 +448,7 @@ object AppSettings {
         }
     }
 
-    fun exportValues(): Map<String, Any?> = if (initialized) prefs.all.toMap() else emptyMap()
+    fun exportValues(): Map<String, Any?> = if (initialized) prefs.all.filterKeys { !it.startsWith("pc_") } else emptyMap()
 
     fun importValues(context: Context, values: Map<String, Any?>) {
         if (!initialized) init(context)

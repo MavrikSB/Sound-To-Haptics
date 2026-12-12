@@ -48,6 +48,7 @@ fun Modifier.swipeDownToDismiss(
         val slop = viewConfiguration.touchSlop
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            if (com.sound.to.haptics.ui.liquid.utils.GlassPointers.claimed(down.id)) return@awaitEachGesture
             var lastY = windowY(down)
             val velocity = VelocityTracker().apply { addPosition(down.uptimeMillis, Offset(down.position.x, lastY)) }
             var total = Offset.Zero

@@ -38,12 +38,12 @@ object TopPicks {
     )
 
     suspend fun build(
-        homeShelves: List<HomeShelf>,
+        homeShelves: suspend () -> List<HomeShelf>,
         local: LocalTaste,
         now: LocalDateTime = LocalDateTime.now(),
     ): List<TopPick> = coroutineScope {
         val historyAsync = async { YtMusicRepository.recentHistory().getOrNull().orEmpty() }
-        val mixesAsync = async { findMixes(homeShelves) }
+        val mixesAsync = async { findMixes(homeShelves()) }
 
         val history = historyAsync.await()
         val ranked = weightedSample(rankArtists(history, local.artists).take(ARTIST_POOL), ARTISTS)

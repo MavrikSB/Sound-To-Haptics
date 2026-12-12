@@ -98,7 +98,8 @@ suspend fun renderLyricsShareCard(
 ): Bitmap =
     withContext(Dispatchers.Default) {
         val type = CardFonts(context)
-        val cover = card.artworkUrl?.let { loadCardBitmap(context, it) }
+        val cover = card.artworkUrl?.let { loadCardBitmap(context, it, THUMB_ART_PX) }
+        val backdropCover = if (background == ShareBackground.COVER) card.artworkUrl?.let { loadCardBitmap(context, it, COVER_ART_PX) } ?: cover else null
 
         val headTop = HEADER_BOTTOM + GAP_ABOVE_BODY
         val frameRoom = MAX_CARD_H - FOOTER_THUMB - FOOTER_PAD - GAP_BELOW_BODY - headTop
@@ -110,7 +111,7 @@ suspend fun renderLyricsShareCard(
 
         val bitmap = Bitmap.createBitmap(CARD_W, cardH.roundToInt(), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        if (background == ShareBackground.COVER && cover != null) drawCoverBackdrop(canvas, cover, cardH) else drawBackdrop(canvas, cover, cardH)
+        if (backdropCover != null) drawCoverBackdrop(canvas, backdropCover, cardH) else drawBackdrop(canvas, cover, cardH)
 
         if (showLogo) {
             val brand = type.heading(44f, 0xE6FFFFFF.toInt()).apply { textAlign = Paint.Align.RIGHT }
@@ -181,13 +182,12 @@ private fun wrap(text: String, paint: Paint, width: Float): List<String> {
 }
 
 private fun drawCoverBackdrop(canvas: Canvas, cover: Bitmap, height: Float) {
-    val small = Bitmap.createScaledBitmap(cover, 18, 18, true)
-    val scale = maxOf(CARD_W / small.width.toFloat(), height / small.height.toFloat())
-    val w = small.width * scale
-    val h = small.height * scale
+    val scale = maxOf(CARD_W / cover.width.toFloat(), height / cover.height.toFloat())
+    val w = cover.width * scale
+    val h = cover.height * scale
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    canvas.drawBitmap(small, null, android.graphics.RectF((CARD_W - w) / 2f, (height - h) / 2f, (CARD_W + w) / 2f, (height + h) / 2f), paint)
-    paint.shader = LinearGradient(0f, 0f, 0f, height, intArrayOf(0x99000000.toInt(), 0x66000000, 0xCC000000.toInt()), floatArrayOf(0f, 0.42f, 1f), Shader.TileMode.CLAMP)
+    canvas.drawBitmap(cover, null, android.graphics.RectF((CARD_W - w) / 2f, (height - h) / 2f, (CARD_W + w) / 2f, (height + h) / 2f), paint)
+    paint.shader = LinearGradient(0f, 0f, 0f, height, intArrayOf(0xA6000000.toInt(), 0x73000000, 0xD9000000.toInt()), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
     canvas.drawRect(0f, 0f, CARD_W.toFloat(), height, paint)
 }
 
@@ -215,13 +215,16 @@ suspend fun renderLyricsVideo(
     val out = File(dir, "lyrics.mp4")
     val start = card.times.first() / 1000.0
     val total = durations.sum() / 1000.0
-    val ok = com.sound.to.haptics.haptics.stems.TransientTrack.runFfmpeg(
-        "-y -f concat -safe 0 -i \"${listFile.absolutePath}\" " +
-            "-ss ${"%.3f".format(java.util.Locale.US, start)} -t ${"%.3f".format(java.util.Locale.US, total)} -i \"${audio.absolutePath}\" " +
-            "-filter_complex \"[0:v]scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=30,format=yuv420p[v];[1:a]${com.sound.to.haptics.haptics.HapticLayout.MUSIC_PAIR}[a]\" " +
-            "-map \"[v]\" -map \"[a]\" -c:v mpeg4 -q:v 2 -c:a aac -b:a 192k -shortest \"${out.absolutePath}\"",
-    )
-    if (ok && out.length() > 0) out else null
+    val inputs = "-y -f concat -safe 0 -i \"${listFile.absolutePath}\" " +
+        "-ss ${"%.3f".format(java.util.Locale.US, start)} -t ${"%.3f".format(java.util.Locale.US, total)} -i \"${audio.absolutePath}\" " +
+        "-filter_complex \"[0:v]scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=30,format=yuv420p[v];[1:a]${com.sound.to.haptics.haptics.HapticLayout.MUSIC_PAIR}[a]\" " +
+        "-map \"[v]\" -map \"[a]\" "
+    val tail = " -c:a aac -b:a 192k -movflags +faststart -shortest \"${out.absolutePath}\""
+    for (codec in VIDEO_CODECS) {
+        out.delete()
+        if (com.sound.to.haptics.haptics.stems.TransientTrack.runFfmpeg(inputs + codec + tail) && out.length() > 0) return@withContext out
+    }
+    null
 }
 
 fun lyricVideoDurations(times: List<Long>, endMs: Long): List<Long> = times.mapIndexed { i, t ->
@@ -230,6 +233,16 @@ fun lyricVideoDurations(times: List<Long>, endMs: Long): List<Long> = times.mapI
 }
 
 private const val MIN_LINE_MS = 400L
+private val VIDEO_CODECS = listOf("-c:v libopenh264 -b:v 8M -pix_fmt yuv420p", "-c:v mpeg4 -q:v 2")
+private const val PREVIEW_W = 540
+
+private suspend fun renderPreviewFrames(context: Context, card: LyricsShareRequest, story: Boolean, showLogo: Boolean, background: ShareBackground): List<Bitmap> =
+    card.lines.indices.map { i ->
+        val full = renderLyricsShareCard(context, card, story, showLogo, background, highlight = i)
+        val small = Bitmap.createScaledBitmap(full, PREVIEW_W, (full.height * PREVIEW_W / full.width.toFloat()).roundToInt(), true)
+        if (small !== full) full.recycle()
+        small
+    }
 private const val DIM_LINE_ALPHA = 0x5C
 
 private fun drawBackdrop(canvas: Canvas, cover: Bitmap?, height: Float) {
@@ -315,21 +328,23 @@ private fun ellipsised(text: String, paint: Paint, width: Float): String {
 }
 
 private class CardFonts(context: Context) {
-    private val heavy = font(context, R.font.inter_extrabold) ?: Typeface.DEFAULT_BOLD
-    private val semibold = font(context, R.font.inter_semibold) ?: Typeface.DEFAULT_BOLD
-    private val regular = font(context, R.font.inter_regular) ?: Typeface.DEFAULT
+    private val heavy = font(context, R.font.sf_pro_display_heavy) ?: Typeface.DEFAULT_BOLD
+    private val semibold = font(context, R.font.sf_pro_display_semibold) ?: Typeface.DEFAULT_BOLD
+    private val regular = font(context, R.font.sf_pro_display_regular) ?: Typeface.DEFAULT
     fun heading(size: Float, color: Int) = paint(heavy, size, color)
     fun body(size: Float, color: Int, bold: Boolean = false) = paint(if (bold) semibold else regular, size, color)
     private fun paint(face: Typeface, size: Float, color: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = face; textSize = size; this.color = color }
     private fun font(context: Context, id: Int): Typeface? = runCatching { ResourcesCompat.getFont(context, id) }.getOrNull()
 }
 
-private suspend fun loadCardBitmap(context: Context, url: String): Bitmap? = runCatching {
-    val request = ImageRequest.Builder(context).data(artworkAt(url, 544) ?: url).allowHardware(false).build()
+private suspend fun loadCardBitmap(context: Context, url: String, px: Int): Bitmap? = runCatching {
+    val request = ImageRequest.Builder(context).data(artworkAt(url, px) ?: url).size(px).allowHardware(false).build()
     ((context.imageLoader.execute(request) as? SuccessResult)?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
 }.getOrNull()
 
 private const val CARD_W = 1080
+private const val THUMB_ART_PX = 544
+private const val COVER_ART_PX = 1600
 private const val MAX_CARD_H = 1920f
 private const val CARD_MARGIN = 72f
 private const val CARD_CONTENT_W = CARD_W - CARD_MARGIN * 2
@@ -417,6 +432,20 @@ fun LyricsShareSheet(request: LyricsShareRequest) {
         image = null; failed = false; saved = false
         image = runCatching { renderLyricsShareCard(context, request, story, showLogo, background) }.onFailure { failed = true }.getOrNull()
     }
+    var frames by remember(request) { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var frameIndex by remember(request) { mutableStateOf(0) }
+    LaunchedEffect(request, story, showLogo, background, asVideo) {
+        frames = emptyList()
+        if (!asVideo || !request.canBeVideo) return@LaunchedEffect
+        frames = runCatching { renderPreviewFrames(context, request, story, showLogo, background) }.getOrDefault(emptyList())
+        val durations = lyricVideoDurations(request.times, request.endMs)
+        while (frames.isNotEmpty()) {
+            for (i in frames.indices) {
+                frameIndex = i
+                kotlinx.coroutines.delay(durations.getOrElse(i) { 1_000L }.coerceIn(MIN_LINE_MS, 4_000L))
+            }
+        }
+    }
     suspend fun video(): File? {
         exporting = true
         return try {
@@ -436,7 +465,8 @@ fun LyricsShareSheet(request: LyricsShareRequest) {
                 com.sound.to.haptics.ui.apple.AppleSpinner(color = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(24.dp))
             }
         } else {
-            Image(bitmap.asImageBitmap(), contentDescription = "Your lyrics card", modifier = preview)
+            val shown = frames.getOrNull(frameIndex)?.takeIf { asVideo } ?: bitmap
+            Image(shown.asImageBitmap(), contentDescription = "Your lyrics card", modifier = preview)
         }
         if (failed) Text("Couldn't draw the picture.", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFFF453A), modifier = Modifier.padding(top = 8.dp))
         Spacer(Modifier.height(14.dp))
@@ -510,7 +540,7 @@ fun GlassAction(label: String, icon: ImageVector, accent: Boolean, enabled: Bool
             onClick = { if (enabled) onClick() },
             backdrop = LocalAppBackdrop.current,
             tint = if (accent) Color.White else Color.Unspecified,
-            surfaceColor = if (accent) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.08f),
+            surfaceColor = if (accent) Color.White else SOLID_GLASS,
             modifier = modifier.height(56.dp),
         ) { content() }
     } else {
@@ -518,9 +548,11 @@ fun GlassAction(label: String, icon: ImageVector, accent: Boolean, enabled: Bool
             modifier
                 .height(56.dp)
                 .clip(Capsule())
-                .background(if (accent) Color.White else Color.White.copy(alpha = 0.12f))
+                .background(if (accent) Color.White else SOLID_GLASS)
                 .clickable(enabled = enabled, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) { content() }
     }
 }
+
+private val SOLID_GLASS = Color(0xFF2C2C2E)

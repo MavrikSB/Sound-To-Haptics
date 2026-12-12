@@ -1,5 +1,6 @@
 package com.sound.to.haptics.ui
 
+import com.sound.to.haptics.ui.bitchord.legibleOnArt
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -187,7 +188,7 @@ fun HapticStudioScreen(viewModel: MainViewModel) {
             exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(180)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(start = 12.dp, end = 12.dp, bottom = LocalBottomChromeInset.current + 8.dp),
+                .padding(start = com.sound.to.haptics.ui.components.GLASS_TAB_BAR_GUTTER, end = com.sound.to.haptics.ui.components.GLASS_TAB_BAR_GUTTER, bottom = LocalBottomChromeInset.current + 8.dp),
         ) {
             Box(Modifier.fillMaxWidth().glassCard(32, capsule = true)) {
             OfflineMiniBar(
@@ -226,6 +227,9 @@ fun HapticStudioScreen(viewModel: MainViewModel) {
                         onPlayPause = viewModel::togglePlayPause,
                         onBack10 = viewModel::skipBackward,
                         onForward10 = viewModel::skipForward,
+                        songQueue = librarySongs.size > 1,
+                        onPreviousSong = { viewModel.skipSong(-1) },
+                        onNextSong = { viewModel.skipSong(1) },
                         onSeek = { viewModel.seekTo(it.toInt()) },
                         audioFile = viewModel::currentAudioFile,
                         livePosition = viewModel::livePositionMs,
@@ -262,8 +266,8 @@ private fun OfflineMiniBar(
 ) {
     val onBg = MaterialTheme.colorScheme.onBackground
     Column(Modifier.clickable(onClick = onOpen)) {
-        Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 10.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            GeneratedArtwork(key = title, modifier = Modifier.size(44.dp).playerSheetSource(com.sound.to.haptics.ui.motion.LocalPlayerSheet.current, 22.dp), corner = 22.dp)
+        Row(Modifier.fillMaxWidth().height(54.dp).padding(start = 9.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            GeneratedArtwork(key = title, modifier = Modifier.size(38.dp).playerSheetSource(com.sound.to.haptics.ui.motion.LocalPlayerSheet.current, 19.dp), corner = 19.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, color = onBg, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -531,6 +535,9 @@ private fun OfflinePlayer(
     onPlayPause: () -> Unit,
     onBack10: () -> Unit,
     onForward10: () -> Unit,
+    songQueue: Boolean,
+    onPreviousSong: () -> Unit,
+    onNextSong: () -> Unit,
     onSeek: (Long) -> Unit,
     audioFile: () -> java.io.File? = { null },
     livePosition: () -> Long = { 0L },
@@ -543,15 +550,20 @@ private fun OfflinePlayer(
     val player = uiState.playerState
     val title = player.fileName ?: "Track"
     val playerBackdrop = com.sound.to.haptics.ui.liquid.backdrop.backdrops.rememberLayerBackdrop()
+    val coverContext = androidx.compose.ui.platform.LocalContext.current
+    val coverPath = remember(title) { com.sound.to.haptics.library.coverFor(coverContext, title)?.absolutePath }
+    val mesh = com.sound.to.haptics.ui.bitchord.rememberArtworkMesh(coverPath)
+    val settings by com.sound.to.haptics.settings.AppSettings.state.collectAsState()
     com.sound.to.haptics.ui.apple.PlayerTypography { PullDownToTuck(onTuck = onClose) {
         Box(Modifier.fillMaxSize().layerBackdrop(playerBackdrop)) {
-            if (com.sound.to.haptics.settings.AppSettings.state.value.playerTheme == com.sound.to.haptics.settings.PlayerTheme.ARTWORK) {
-                AmbientArtBackdrop(title, Modifier.fillMaxSize())
-            } else {
-                Box(Modifier.fillMaxSize().background(Color.Black))
+            when {
+                coverPath != null && settings.playerTheme == com.sound.to.haptics.settings.PlayerTheme.ARTWORK ->
+                    com.sound.to.haptics.ui.bitchord.ArtworkMeshBackdrop(mesh = mesh, modifier = Modifier.fillMaxSize(), reduceAnimation = settings.reduceMotion)
+                settings.playerTheme == com.sound.to.haptics.settings.PlayerTheme.ARTWORK -> AmbientArtBackdrop(title, Modifier.fillMaxSize())
+                else -> Box(Modifier.fillMaxSize().background(Color.Black))
             }
         }
-        HideStatusBar(com.sound.to.haptics.settings.AppSettings.state.collectAsState().value.hideStatusBarInPlayer)
+        HideStatusBar(settings.hideStatusBarInPlayer)
         Column(
             Modifier
                 .fillMaxSize()
@@ -562,11 +574,11 @@ private fun OfflinePlayer(
             PlayerGrabber(onClick = onClose)
             Text(
                 "Playing from Offline",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.55f), androidx.compose.ui.geometry.Offset(0f, 1f), 4f),
-                ),
+                style = MaterialTheme.typography.labelSmall.legibleOnArt(),
                 color = Color.White,
                 textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
             )
             Box(
@@ -592,11 +604,8 @@ private fun OfflinePlayer(
                         .graphicsLayer { alpha = 1f - 0.75f * waveFade },
                 )
                 if (waveOn) {
-                    val coverContext = androidx.compose.ui.platform.LocalContext.current
                     val coverArt = remember(title) {
-                        com.sound.to.haptics.library.coverFor(coverContext, title)
-                            ?.let { android.graphics.BitmapFactory.decodeFile(it.absolutePath) }
-                            ?.asImageBitmap()
+                        coverPath?.let { android.graphics.BitmapFactory.decodeFile(it) }?.asImageBitmap()
                     }
                     WaveEasterEgg(
                         file = audioFile(),
@@ -617,51 +626,61 @@ private fun OfflinePlayer(
             Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(player.artist, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.W500, fontSize = 20.sp), color = Color.White.copy(alpha = 0.55f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        player.artist.ifBlank { "Offline" },
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.W500, fontSize = 20.sp).legibleOnArt(),
+                        color = com.sound.to.haptics.ui.bitchord.ink(0.55f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
-            AnimatedVisibility(uiState.bluetoothDeviceConnected, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-                Row(Modifier.padding(top = 6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Bluetooth, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Music on Bluetooth · haptics on phone", style = MaterialTheme.typography.labelMedium, color = Color.White)
+            Box(Modifier.fillMaxWidth().height(32.dp), contentAlignment = Alignment.CenterStart) {
+                androidx.compose.animation.AnimatedVisibility(uiState.bluetoothDeviceConnected, enter = fadeIn(), exit = fadeOut()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Bluetooth, contentDescription = null, tint = com.sound.to.haptics.ui.bitchord.ink(0.55f), modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Music on Bluetooth · haptics on phone", style = MaterialTheme.typography.titleMedium.legibleOnArt(), color = com.sound.to.haptics.ui.bitchord.ink(0.55f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
-            Spacer(Modifier.height(32.dp))
-            AppleScrubber(
+            com.sound.to.haptics.ui.bitchord.Scrubber(
                 positionMs = player.currentPosition.toLong(),
-                durationMs = player.duration.toLong(),
+                durationMs = player.duration.toLong().coerceAtLeast(1L),
+                enabled = true,
                 onSeek = onSeek,
                 centerLabel = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Vibration, contentDescription = null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(12.dp))
+                        Icon(Icons.Rounded.Vibration, contentDescription = null, tint = com.sound.to.haptics.ui.bitchord.ink(0.55f), modifier = Modifier.size(12.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (uiState.hapticPreviewEnabled) "Haptics on" else "Haptics off", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.55f))
+                        Text(if (!uiState.hapticPreviewEnabled) "Haptics off" else if (uiState.transientPlaying) "Transient" else "Continuous", style = MaterialTheme.typography.labelSmall, color = com.sound.to.haptics.ui.bitchord.ink(0.55f))
                     }
                 },
             )
-            val hideVolume = com.sound.to.haptics.settings.AppSettings.state.collectAsState().value.hideVolumeBar
-            val run = 8.dp + 12.dp + 6.dp + 32.dp
-            Spacer(Modifier.height(if (hideVolume) run / 2 - 4.5.dp else 8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically) {
-                TransportButton(Icons.Rounded.Replay10, "Back 10 seconds", onBack10, size = 40.dp, touch = 60.dp)
-                TransportButton(
-                    if (player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    if (player.isPlaying) "Pause" else "Play",
-                    onPlayPause,
-                    size = 74.dp,
-                    touch = 92.dp,
+            val transport: @Composable () -> Unit = {
+                com.sound.to.haptics.ui.bitchord.TransportRow(
+                    isPlaying = player.isPlaying,
+                    isLoading = false,
+                    enabled = true,
+                    onPrevious = if (songQueue) onPreviousSong else onBack10,
+                    onPlayPause = onPlayPause,
+                    onNext = if (songQueue) onNextSong else onForward10,
+                    seekVectors = if (songQueue) null else Icons.Rounded.Replay10 to Icons.Rounded.Forward10,
                 )
-                TransportButton(Icons.Rounded.Forward10, "Forward 10 seconds", onForward10, size = 40.dp, touch = 60.dp)
             }
-            if (hideVolume) {
+            if (settings.hideVolumeBar) {
+                val run = 8.dp + 12.dp + 6.dp + 32.dp
+                Spacer(Modifier.height(run / 2 - 4.5.dp))
+                transport()
                 Spacer(Modifier.height(run / 2 + 4.5.dp))
             } else {
+                Spacer(Modifier.height(8.dp))
+                transport()
                 Spacer(Modifier.height(12.dp))
-                VolumeRow()
+                com.sound.to.haptics.ui.bitchord.VolumeRow()
                 Spacer(Modifier.height(6.dp))
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(40.dp))
         }
     } }
 }
@@ -671,8 +690,10 @@ private val stageSequence = listOf(
     ConversionStage.ANALYZING to "Analyzing audio",
     ConversionStage.EXTRACTING to "Merging audio tracks",
     ConversionStage.BUILDING to "Generating haptic track",
-    ConversionStage.SEPARATING to "Separating instruments",
     ConversionStage.OPTIMIZING to "Finishing",
+    ConversionStage.DETECTING to "Detecting transients",
+    ConversionStage.SENDING_TO_PC to "Sending audio to PC",
+    ConversionStage.RECEIVING_FROM_PC to "Receiving from PC",
 )
 
 @Composable
@@ -734,13 +755,17 @@ private fun OfflineConverting(
                 Text("Building haptics", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.55f))
             }
             Spacer(Modifier.height(14.dp))
-            val context = androidx.compose.ui.platform.LocalContext.current
-            val stems = remember {
-                com.sound.to.haptics.settings.AppSettings.state.value.hapticEngine == com.sound.to.haptics.settings.HapticEngine.TRANSIENT &&
-                    com.sound.to.haptics.haptics.stems.StemModel.isReady(context)
-            }
+            val settings by com.sound.to.haptics.settings.AppSettings.state.collectAsState()
+            val transient = settings.hapticEngine == com.sound.to.haptics.settings.HapticEngine.TRANSIENT
+            val pc = settings.transientSource == com.sound.to.haptics.settings.TransientSource.PC
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                stageSequence.filter { it.first != ConversionStage.SEPARATING || stems || stage == ConversionStage.SEPARATING }.forEach { (s, label) ->
+                stageSequence.filter { (s, _) ->
+                    stage == s || when (s) {
+                        ConversionStage.DETECTING -> transient && !pc
+                        ConversionStage.SENDING_TO_PC, ConversionStage.RECEIVING_FROM_PC -> transient && pc
+                        else -> true
+                    }
+                }.forEach { (s, label) ->
                     val done = stage.ordinal > s.ordinal
                     val active = stage == s
                     Row(verticalAlignment = Alignment.CenterVertically) {

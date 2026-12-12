@@ -2,7 +2,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
     <application>
+        <service
+            android:name="com.sound.to.haptics.bitchord.PlaylistDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <activity android:name="com.sound.to.haptics.MainActivity">
             <intent-filter tools:node="removeAll" />
         </activity>
@@ -90,6 +97,58 @@
             android:targetActivity="com.sound.to.haptics.MainActivity"
             android:icon="@mipmap/ic_launcher_violet"
             android:roundIcon="@mipmap/ic_launcher_violet"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.sound.to.haptics.LauncherGlass"
+            android:targetActivity="com.sound.to.haptics.MainActivity"
+            android:icon="@mipmap/ic_launcher_glass"
+            android:roundIcon="@mipmap/ic_launcher_glass"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.sound.to.haptics.LauncherGlassDark"
+            android:targetActivity="com.sound.to.haptics.MainActivity"
+            android:icon="@mipmap/ic_launcher_glass_dark"
+            android:roundIcon="@mipmap/ic_launcher_glass_dark"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.sound.to.haptics.LauncherGlassClear"
+            android:targetActivity="com.sound.to.haptics.MainActivity"
+            android:icon="@mipmap/ic_launcher_glass_clear"
+            android:roundIcon="@mipmap/ic_launcher_glass_clear"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.sound.to.haptics.LauncherGlassClearDark"
+            android:targetActivity="com.sound.to.haptics.MainActivity"
+            android:icon="@mipmap/ic_launcher_glass_clear_dark"
+            android:roundIcon="@mipmap/ic_launcher_glass_clear_dark"
             android:enabled="false"
             android:exported="true">
             <intent-filter>

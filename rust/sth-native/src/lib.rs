@@ -1,7 +1,9 @@
 pub mod dsp;
+mod model;
+pub mod transient;
 
 use jni::objects::{JClass, JFloatArray, JIntArray, ReleaseMode};
-use jni::sys::{jboolean, jint, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jbyteArray, jint, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -48,6 +50,13 @@ fn blur_pass(source: &[i32], target: &mut [i32], width: usize, height: usize, ra
             blue += (entering & 0xFF) - (leaving & 0xFF);
         }
     }
+}
+
+fn read_floats(env: &mut JNIEnv, a: &JFloatArray) -> Option<Vec<f32>> {
+    let len = env.get_array_length(a).ok()? as usize;
+    let mut v = vec![0f32; len];
+    env.get_float_array_region(a, 0, &mut v).ok()?;
+    Some(v)
 }
 
 fn guarded(body: impl FnOnce() -> Option<bool>) -> jboolean {
@@ -166,6 +175,82 @@ pub extern "system" fn Java_com_sound_to_haptics_haptics_stems_NativeDsp_istft(
             ))
         }
     })
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_com_sound_to_haptics_haptics_timeline_NativeTransient_analyze(
+    mut env: JNIEnv,
+    _class: JClass,
+    drums: JFloatArray,
+    bass: JFloatArray,
+    melody: JFloatArray,
+    other: JFloatArray,
+    sample_rate: jint,
+    separated: jboolean,
+    source: jint,
+) -> jbyteArray {
+    let bytes = catch_unwind(AssertUnwindSafe(|| -> Option<Vec<u8>> {
+        if sample_rate <= 0 {
+            return None;
+        }
+        let d = read_floats(&mut env, &drums)?;
+        let mut pick = |a: &JFloatArray| -> Option<Option<Vec<f32>>> {
+            if a.is_null() || env.is_same_object(a, &drums).ok()? {
+                Some(None)
+            } else {
+                Some(Some(read_floats(&mut env, a)?))
+            }
+        };
+        let b = pick(&bass)?;
+        let m = pick(&melody)?;
+        let o = pick(&other)?;
+        let src = transient::Sources {
+            drums: &d,
+            bass: b.as_deref().unwrap_or(&d),
+            melody: m.as_deref().unwrap_or(&d),
+            other: o.as_deref().unwrap_or(&d),
+            separated: separated == JNI_TRUE,
+        };
+        Some(transient::analyze(&src, sample_rate as u32, source as u8).to_bytes())
+    }));
+    match bytes {
+        Ok(Some(b)) => env.byte_array_from_slice(&b).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut()),
+        _ => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn sth_analyze(
+    drums: *const f32,
+    bass: *const f32,
+    melody: *const f32,
+    other: *const f32,
+    n: usize,
+    sample_rate: u32,
+    separated: u8,
+    source: u8,
+    out: *mut u8,
+    cap: usize,
+) -> i64 {
+    let result = catch_unwind(AssertUnwindSafe(|| -> Option<Vec<u8>> {
+        if drums.is_null() || out.is_null() {
+            return None;
+        }
+        let d = std::slice::from_raw_parts(drums, n);
+        let view = |p: *const f32| if p.is_null() { d } else { std::slice::from_raw_parts(p, n) };
+        let src = transient::Sources { drums: d, bass: view(bass), melody: view(melody), other: view(other), separated: separated != 0 };
+        Some(transient::analyze(&src, sample_rate, source).to_bytes())
+    }));
+    match result {
+        Ok(Some(bytes)) if bytes.len() <= cap => {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
+            bytes.len() as i64
+        }
+        Ok(Some(bytes)) => -(bytes.len() as i64),
+        _ => 0,
+    }
 }
 
 #[cfg(test)]

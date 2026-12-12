@@ -97,14 +97,9 @@ fun RootScreen() {
     val appSettings by AppSettings.state.collectAsState()
     var interactionToken by remember { mutableIntStateOf(0) }
 
-    fun stopLeavingTab(leaving: Int) {
-        if (leaving == OFFLINE_TAB_INDEX) offlineViewModel.stopPlayback()
-    }
-
     fun navigateTo(index: Int) {
         if (index == selectedTab) return
         navForward = index > selectedTab
-        stopLeavingTab(selectedTab)
         tabStack.add(index)
         selectedTab = index
         interactionToken++
@@ -116,9 +111,8 @@ fun RootScreen() {
             try {
                 progress.collect { event -> backProgress.snapTo(event.progress) }
                 if (tabStack.size > 1) {
-                    val leaving = tabStack.removeAt(tabStack.lastIndex)
+                    tabStack.removeAt(tabStack.lastIndex)
                     navForward = false
-                    stopLeavingTab(leaving)
                     selectedTab = tabStack.last()
                 }
             } finally {
@@ -195,6 +189,7 @@ fun RootScreen() {
                         backdrop = rootBackdrop,
                     )
                 }
+                PcPromptHost()
                 androidx.compose.runtime.CompositionLocalProvider(com.sound.to.haptics.ui.liquid.LocalAppBackdrop provides rootBackdrop) {
                     com.sound.to.haptics.ui.apple.GlassOverlayHost()
                 }

@@ -66,7 +66,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.MusicNote
@@ -161,6 +160,7 @@ import com.sound.to.haptics.ui.theme.glassSurface
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import androidx.compose.ui.layout.layout
 import kotlin.math.roundToInt
 
 private val PLAYER_GUTTER = 30.dp
@@ -196,7 +196,6 @@ class BcPlayerActions(
     val onPlayAutoplay: (Int) -> Unit = {},
     val onRemoveAutoplay: (Int) -> Unit = {},
     val onMoveAutoplay: (Int, Int) -> Unit = { _, _ -> },
-    val onStartRadio: (BitChordSongItem) -> Unit = {},
     val onPlayNext: (BitChordSongItem) -> Unit = {},
     val onAddToQueue: (BitChordSongItem) -> Unit = {},
     val isSaved: (String) -> Boolean = { false },
@@ -360,8 +359,18 @@ fun BcNowPlaying(
     val controlsAlpha by animateFloatAsState(if (!motionActive || controlsShown) 1f else 0f, tween(350), label = "playerControls")
     val ambientGrid by com.sound.to.haptics.ui.AmbientColors.colors.collectAsState()
     val lyricsOffset by com.sound.to.haptics.bitchord.playback.PlayerPrefs.lyricsOffsetMs.collectAsState()
-    val lyricPosition: () -> Long = { smoothPosition() + lyricsOffset }
-    val seekToLyric: (Long) -> Unit = { actions.onSeek((it - lyricsOffset).coerceAtLeast(0L)) }
+    val lyricPlayback = remember { com.sound.to.haptics.ui.bitchord.lyrics.PlaybackPosition() }
+    LaunchedEffect(positionMs, isPlaying, lyricsOffset) { lyricPlayback.report(positionMs + lyricsOffset, System.nanoTime(), isPlaying) }
+    val seekToLyric: (Long) -> Unit = { lyricPlayback.seeks++; actions.onSeek((it - lyricsOffset).coerceAtLeast(0L)) }
+    var lyricsControlsOpen by remember { mutableStateOf(true) }
+    LaunchedEffect(pane) { if (pane == PlayerPane.LYRICS) lyricsControlsOpen = true }
+    LaunchedEffect(pane, lyricsControlsOpen, picked) {
+        if (pane == PlayerPane.LYRICS && lyricsControlsOpen && picked == null) {
+            kotlinx.coroutines.delay(LYRICS_CONTROLS_IDLE_MS)
+            lyricsControlsOpen = false
+        }
+    }
+    val playerChromeShown = pane != PlayerPane.LYRICS || lyricsControlsOpen || picked != null
     val providerStates = remember(item?.videoId) { androidx.compose.runtime.mutableStateMapOf<String, ProviderState>() }
     val tap = rememberTap()
     val density = LocalDensity.current
@@ -372,6 +381,7 @@ fun BcNowPlaying(
     val duration = (durationMs.takeIf { it > 0 } ?: item?.durationMs ?: 0L).coerceAtLeast(1L)
 
     var spread by remember { mutableStateOf(0.dp) }
+    val appliedSpread = remember { FloatArray(1) }
     var heroBottom by remember { mutableStateOf(0.dp) }
     var playerCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     val phoneName = phoneLabel(accountName)
@@ -610,18 +620,32 @@ fun BcNowPlaying(
                     },
                     label = "playerPane",
                 ) { current ->
+                    val travel = androidx.compose.animation.BoundsTransform { _, _ -> spring(dampingRatio = 0.85f, stiffness = 520f) }
                     val sharedArt = Modifier.sharedElement(
                         rememberSharedContentState("playerArt"),
                         animatedVisibilityScope = this@AnimatedContent,
-                        boundsTransform = { _, _ -> spring(dampingRatio = 0.86f, stiffness = 380f) },
+                        boundsTransform = travel,
+                    )
+                    val sharedCredits = Modifier.sharedBounds(
+                        rememberSharedContentState("playerCredits"),
+                        animatedVisibilityScope = this@AnimatedContent,
+                        enter = fadeIn(tween(160)),
+                        exit = fadeOut(tween(160)),
+                        boundsTransform = travel,
+                        resizeMode = androidx.compose.animation.SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.Fit, Alignment.CenterStart),
+                    )
+                    val sharedButtons = Modifier.sharedBounds(
+                        rememberSharedContentState("playerButtons"),
+                        animatedVisibilityScope = this@AnimatedContent,
+                        boundsTransform = travel,
                     )
                     when (current) {
                         PlayerPane.MAIN -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-                            val roomy = maxHeight + spread
-                            val art = minOf(maxWidth, roomy - ART_TITLE_GAP - TITLE_ROW_HEIGHT).coerceAtLeast(THUMB_SIZE)
-                            val slack = (roomy - art - ART_TITLE_GAP - TITLE_ROW_HEIGHT).coerceAtLeast(0.dp)
+                            val roomy = maxHeight + appliedSpread[0].dp
+                            val art = minOf(maxWidth - ART_TRIM, roomy - ART_TITLE_GAP - TITLE_ROW_HEIGHT - TITLE_DECK_GAP).coerceAtLeast(THUMB_SIZE)
+                            val slack = (roomy - art - ART_TITLE_GAP - TITLE_ROW_HEIGHT - TITLE_DECK_GAP).coerceAtLeast(0.dp)
                             val granted = slack.value.toInt().dp
-                            if (pane == PlayerPane.MAIN && abs((granted - spread).value) >= 1f) SideEffect { spread = granted }
+                            if (pane == PlayerPane.MAIN && abs((granted - spread).value) >= 3f) SideEffect { spread = granted }
                             Column(Modifier.fillMaxSize()) {
                                 Box(
                                     Modifier
@@ -689,7 +713,7 @@ fun BcNowPlaying(
                                                 Modifier.align(Alignment.BottomCenter).padding(horizontal = 10.dp, vertical = 8.dp),
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                             ) {
-                                                if (prefs.showNerdStats) SleeveNerdStats(item?.videoId)
+                                                if (prefs.showNerdStats) SleeveNerdStats(item?.videoId, actions.sourceFormat())
                                                 if (AppSettings.state.collectAsState().value.showBestPart) {
                                                     BestPartPill(bestPartAt, positionMs, actions.onSeek, frost = frost, sleeve = { sleeveCoords })
                                                 }
@@ -698,12 +722,13 @@ fun BcNowPlaying(
                                     }
                                 }
                                 Spacer(Modifier.height(ART_TITLE_GAP))
-                                TitleRow(item, liked, actions.onToggleLike, onMore = { menuOpen = true }, moreModifier = moreAnchor, onArtist = {
+                                TitleRow(item, liked, actions.onToggleLike, onMore = { menuOpen = true }, moreModifier = moreAnchor, creditsModifier = sharedCredits, buttonsModifier = sharedButtons, onArtist = {
                                     val song = item
                                     if (song != null) scope.launch {
                                         actions.links(song.videoId)?.artistId?.let { id -> actions.onOpenBrowse(id, song.artist, null) }
                                     }
                                 })
+                                Spacer(Modifier.height(TITLE_DECK_GAP))
                             }
                         }
                         PlayerPane.LYRICS -> Column(Modifier.fillMaxSize()) {
@@ -718,6 +743,8 @@ fun BcNowPlaying(
                                 },
                                 onTap = { if (picked == null) pane = PlayerPane.MAIN },
                                 artModifier = sharedArt.playerSheetTarget(sheet, 6.dp),
+                                creditsModifier = sharedCredits,
+                                buttonsModifier = sharedButtons,
                                 closing = picked != null,
                                 share = (lyrics as? LyricsUi.Ready)?.lines?.isNotEmpty() == true,
                                 moreModifier = moreAnchor,
@@ -725,16 +752,21 @@ fun BcNowPlaying(
                             LyricsPanel(
                                 state = lyrics,
                                 onRetry = { lyricsAttempt++ },
-                                position = lyricPosition,
+                                playback = lyricPlayback,
+                                isPlaying = isPlaying,
                                 onSeek = seekToLyric,
                                 picked = picked,
                                 onPick = onPick,
+                                onStartPick = { picked = setOf(it) },
+                                controlsOpen = lyricsControlsOpen,
+                                onRevealControls = { lyricsControlsOpen = true },
+                                onHideControls = { lyricsControlsOpen = false },
                                 trackKey = item?.videoId.orEmpty(),
                                 modifier = Modifier.fillMaxWidth().weight(1f),
                             )
                         }
                         PlayerPane.QUEUE -> Column(Modifier.fillMaxSize()) {
-                            CollapsedHeader(item, liked, actions.onToggleLike, onMore = { menuOpen = true }, onTap = { pane = PlayerPane.MAIN }, artModifier = sharedArt.playerSheetTarget(sheet, 6.dp), moreModifier = moreAnchor)
+                            CollapsedHeader(item, liked, actions.onToggleLike, onMore = { menuOpen = true }, onTap = { pane = PlayerPane.MAIN }, artModifier = sharedArt.playerSheetTarget(sheet, 6.dp), creditsModifier = sharedCredits, buttonsModifier = sharedButtons, moreModifier = moreAnchor)
                             QueuePanel(
                                 queue = queue,
                                 currentVideoId = item?.videoId,
@@ -758,6 +790,9 @@ fun BcNowPlaying(
             if (picked != null) {
                 Spacer(Modifier.height(96.dp))
             } else {
+            val deckReveal = remember { androidx.compose.animation.core.Animatable(1f) }
+            SlidingPlayerDeck(visible = pane != PlayerPane.LYRICS || lyricsControlsOpen, reveal = deckReveal, fadeIn = { pane == PlayerPane.MAIN }) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (error != null) {
                 Row(
                     Modifier
@@ -778,7 +813,9 @@ fun BcNowPlaying(
             }
             Box(Modifier.fillMaxWidth().height(LYRIC_SLOT_HEIGHT), contentAlignment = Alignment.CenterStart) {
                 if (pane == PlayerPane.MAIN && AppSettings.state.collectAsState().value.let { it.syncedLyrics && !it.hideLyricsStrip }) {
-                    CurrentLyricStrip(lyrics, lyricPosition, durationMs = duration, songKey = item?.videoId, onOpen = { pane = PlayerPane.LYRICS })
+                    val ready = lyrics as? LyricsUi.Ready
+                    val stripLines = remember(ready) { ready?.let { com.sound.to.haptics.ui.bitchord.lyrics.bcLines(if (it.synced) it.lines.withIntroGap() else it.lines, it.synced) }.orEmpty() }
+                    com.sound.to.haptics.ui.bitchord.lyrics.BcLyricStrip(stripLines, item?.videoId.orEmpty(), lyricPlayback, isPlaying, duration, unavailable = lyrics == LyricsUi.Unavailable, onClick = { pane = PlayerPane.LYRICS })
                 } else if (pane == PlayerPane.LYRICS && lyrics is LyricsUi.Ready) {
                     LyricsSourceNote((lyrics as LyricsUi.Ready).source, (lyrics as LyricsUi.Ready).synced, onClick = { showProviders = true })
                 }
@@ -801,20 +838,30 @@ fun BcNowPlaying(
                     onNext = actions.onNext,
                 )
             }
+            val deckSpread = spread
+            val recordSpread = Modifier.layout { m, c ->
+                appliedSpread[0] = deckSpread.value
+                val p = m.measure(c)
+                layout(p.width, p.height) { p.place(0, 0) }
+            }
             if (!AppSettings.state.collectAsState().value.hideVolumeBar) {
-                Spacer(Modifier.height(8.dp + spread / 2))
+                Spacer(Modifier.height(8.dp + deckSpread / 2).then(recordSpread))
                 transport()
-                Spacer(Modifier.height(12.dp + spread / 2))
+                Spacer(Modifier.height(12.dp + deckSpread / 2))
                 VolumeRow()
                 Spacer(Modifier.height(6.dp))
             } else {
                 val run = 8.dp + 12.dp + 6.dp + VOLUME_ROW_HEIGHT
-                Spacer(Modifier.height(run / 2 - 4.5.dp + spread / 2))
+                Spacer(Modifier.height(run / 2 - 4.5.dp + deckSpread / 2).then(recordSpread))
                 transport()
-                Spacer(Modifier.height(run / 2 + 4.5.dp + spread / 2))
+                Spacer(Modifier.height(run / 2 + 4.5.dp + deckSpread / 2))
             }
+            }
+            }
+            androidx.compose.animation.AnimatedVisibility(playerChromeShown, enter = fadeIn(tween(300)) + androidx.compose.animation.expandVertically(tween(350)), exit = fadeOut(tween(250)) + androidx.compose.animation.shrinkVertically(tween(350))) {
+            Column {
             ActionRow(
-                bluetoothConnected = bluetoothName != null && !phoneOutputForced,
+                bluetoothName = bluetoothName?.takeIf { !phoneOutputForced },
                 lyricsOpen = pane == PlayerPane.LYRICS,
                 queueOpen = pane == PlayerPane.QUEUE,
                 shuffle = shuffle,
@@ -828,7 +875,7 @@ fun BcNowPlaying(
                 onQueue = { pane = if (pane == PlayerPane.QUEUE) PlayerPane.MAIN else PlayerPane.QUEUE },
             )
             val outputName = bluetoothName?.takeIf { !phoneOutputForced } ?: phoneName
-            Box(Modifier.fillMaxWidth().padding(top = 6.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().padding(top = 19.dp), contentAlignment = Alignment.Center) {
                 Text(
                     outputName,
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, textAlign = TextAlign.Center).legibleOnArt(),
@@ -839,6 +886,8 @@ fun BcNowPlaying(
                         .fillMaxWidth(0.65f)
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { actions.onRefreshOutputs(); showOutput = true },
                 )
+            }
+            }
             }
             Spacer(Modifier.height(18.dp))
             }
@@ -885,11 +934,11 @@ fun BcNowPlaying(
             shareRequest?.let { LyricsShareSheet(it) }
         }
         com.sound.to.haptics.ui.apple.AppleSheet(visible = showHaptics, onDismiss = { showHaptics = false }, playerStyle = true) {
-            HapticsMenu(
+            HapticsSheet(
                 sensitivity = sensitivity,
                 onSensitivity = actions.onSensitivity,
-                transientPlaying = transientPlaying,
-                transientApplying = transientApplying,
+                ready = transientPlaying,
+                applying = transientApplying,
                 onRebuild = { showHaptics = false; actions.onRebuildHaptics() },
             )
         }
@@ -922,7 +971,6 @@ fun BcNowPlaying(
                     actions = SongMenuActions(
                         onToggleLike = actions.onToggleLike,
                         onAddToPlaylist = { actions.onLoadPlaylists(); showPlaylists = true },
-                        onStartRadio = { actions.onStartRadio(item) },
                         onPlayNext = { actions.onPlayNext(item) },
                         onAddToQueue = { actions.onAddToQueue(item) },
                         isSaved = { actions.isSaved(item.videoId) },
@@ -932,7 +980,6 @@ fun BcNowPlaying(
                         onOpenArtist = { id, name -> actions.onOpenBrowse(id, name, null) },
                         onSongInfo = { showInfo = true },
                         onLyricsOffset = { showOffset = true },
-                        onHaptics = { showHaptics = true },
                         signedIn = actions.signedIn,
                     ),
                     onClose = { menuOpen = false },
@@ -1009,13 +1056,13 @@ private fun FullBleedArtwork(url: String?, fadeTo: Color, height: androidx.compo
 }
 
 @Composable
-private fun TitleRow(item: BitChordSongItem?, liked: Boolean, onToggleLike: () -> Unit, onMore: () -> Unit, moreModifier: Modifier = Modifier, onArtist: () -> Unit = {}) {
+private fun TitleRow(item: BitChordSongItem?, liked: Boolean, onToggleLike: () -> Unit, onMore: () -> Unit, moreModifier: Modifier = Modifier, creditsModifier: Modifier = Modifier, buttonsModifier: Modifier = Modifier, onArtist: () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
         Crossfade(
             targetState = (item?.title ?: "Not playing") to (item?.artist ?: ""),
             animationSpec = tween(300),
             label = "playerCredits",
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).then(creditsModifier),
         ) { (title, artist) ->
             Column {
                 Text(
@@ -1028,7 +1075,7 @@ private fun TitleRow(item: BitChordSongItem?, liked: Boolean, onToggleLike: () -
                 )
                 Text(
                     artist,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.W500, fontSize = 20.sp).legibleOnArt(),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.W500, fontSize = 20.sp),
                     color = ink(0.55f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1039,16 +1086,18 @@ private fun TitleRow(item: BitChordSongItem?, liked: Boolean, onToggleLike: () -
             }
         }
         Spacer(Modifier.width(10.dp))
-        if (item != null) {
-            CircleGlyph(
-                icon = if (liked) BitChordIcons.StarFilled else BitChordIcons.Star,
-                contentDescription = if (liked) "Remove from liked" else "Like",
-                active = liked,
-                onClick = onToggleLike,
-            )
-            Spacer(Modifier.width(8.dp))
+        Row(buttonsModifier, verticalAlignment = Alignment.CenterVertically) {
+            if (item != null) {
+                CircleGlyph(
+                    icon = if (liked) BitChordIcons.StarFilled else BitChordIcons.Star,
+                    contentDescription = if (liked) "Remove from liked" else "Like",
+                    active = liked,
+                    onClick = onToggleLike,
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            CircleGlyph(icon = Icons.Rounded.MoreHoriz, contentDescription = "More", onClick = onMore, modifier = moreModifier)
         }
-        CircleGlyph(icon = Icons.Rounded.MoreHoriz, contentDescription = "More", onClick = onMore, modifier = moreModifier)
     }
 }
 
@@ -1064,6 +1113,8 @@ private fun CollapsedHeader(
     onMore: () -> Unit,
     onTap: () -> Unit,
     artModifier: Modifier = Modifier,
+    creditsModifier: Modifier = Modifier,
+    buttonsModifier: Modifier = Modifier,
     closing: Boolean = false,
     share: Boolean = false,
     moreModifier: Modifier = Modifier,
@@ -1077,36 +1128,38 @@ private fun CollapsedHeader(
     ) {
         BcArtwork(item?.thumbnailUrl, px = 226, shape = RoundedCornerShape(6.dp), border = false, modifier = Modifier.size(THUMB_SIZE).then(artModifier).shadow(8.dp, RoundedCornerShape(6.dp)))
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).then(creditsModifier)) {
             Text(item?.title.orEmpty(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(item?.artist.orEmpty(), style = MaterialTheme.typography.titleMedium.legibleOnArt(), color = ink(0.55f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item?.artist.orEmpty(), style = MaterialTheme.typography.titleMedium, color = ink(0.55f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))
-        if (item != null) {
-            CircleGlyph(if (liked) BitChordIcons.StarFilled else BitChordIcons.Star, if (liked) "Remove from liked" else "Like", onToggleLike, active = liked)
-            Spacer(Modifier.width(8.dp))
+        Row(buttonsModifier, verticalAlignment = Alignment.CenterVertically) {
+            if (item != null) {
+                CircleGlyph(if (liked) BitChordIcons.StarFilled else BitChordIcons.Star, if (liked) "Remove from liked" else "Like", onToggleLike, active = liked)
+                Spacer(Modifier.width(8.dp))
+            }
+            CircleGlyph(
+                when {
+                    closing -> Icons.Rounded.Close
+                    share -> Icons.Rounded.IosShare
+                    else -> Icons.Rounded.MoreHoriz
+                },
+                when {
+                    closing -> "Cancel"
+                    share -> "Share"
+                    else -> "More"
+                },
+                onMore,
+                modifier = moreModifier,
+            )
         }
-        CircleGlyph(
-            when {
-                closing -> Icons.Rounded.Close
-                share -> Icons.Rounded.IosShare
-                else -> Icons.Rounded.MoreHoriz
-            },
-            when {
-                closing -> "Cancel"
-                share -> "Share"
-                else -> "More"
-            },
-            onMore,
-            modifier = moreModifier,
-        )
     }
 }
 
 @Composable
-private fun SleeveNerdStats(videoId: String?) {
+private fun SleeveNerdStats(videoId: String?, sourceFormat: String?) {
     Text(
-        listOfNotNull("Vorbis", "44.1 kHz", com.sound.to.haptics.bitchord.data.NerdStats.pickedKbps(videoId)?.let { "$it kbps" }).joinToString(" · "),
+        nerdStatsLine(sourceFormat, com.sound.to.haptics.bitchord.data.NerdStats.pickedKbps(videoId)),
         style = MaterialTheme.typography.labelSmall.copy(
             shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.55f), androidx.compose.ui.geometry.Offset(0f, 1f), 4f),
         ),
@@ -1187,72 +1240,6 @@ private const val PILL_FLAT_ALPHA = 0.72f
 private val PILL_FROST = Color(0xFF1C1C1E)
 
 @Composable
-fun CircleGlyph(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-    active: Boolean = false,
-    modifier: Modifier = Modifier,
-) {
-    val tap = rememberTap()
-    val discAlpha by animateFloatAsState(if (active) 0.34f else CIRCLE_DISC_ALPHA, label = "glyphDisc")
-    val chrome = playerChrome()
-    Box(
-        modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { tap(); onClick() },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(Modifier.matchParentSize().vibrantChrome(chrome).background(discFill(chrome, com.sound.to.haptics.ui.glassVeilAlpha(discAlpha))))
-        Box(Modifier.matchParentSize().discRim(CircleShape))
-        Crossfade(icon, animationSpec = tween(180), label = "glyph") { glyph ->
-            Icon(glyph, contentDescription = contentDescription, tint = Color.White, modifier = Modifier.size(19.dp))
-        }
-    }
-}
-
-@Composable
-private fun Scrubber(
-    positionMs: Long,
-    durationMs: Long,
-    enabled: Boolean,
-    onSeek: (Long) -> Unit,
-    centerLabel: @Composable () -> Unit,
-    loading: Boolean = false,
-) {
-    val chrome = playerChrome()
-    var scrubbing by remember { mutableStateOf(false) }
-    var scrubFraction by remember { mutableFloatStateOf(0f) }
-    val playedFraction = (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-    val shown = if (scrubbing) scrubFraction else playedFraction
-    Column(Modifier.fillMaxWidth()) {
-        ThinSlider(
-            value = shown,
-            enabled = enabled,
-            vibrant = chrome,
-            loading = loading,
-            activeColor = if (chrome) SliderChromeInk else Color.White.copy(alpha = 0.92f),
-            inactiveColor = if (chrome) SliderChromeInk.copy(alpha = SLIDER_TRACK_ALPHA) else Color.White.copy(alpha = 0.26f),
-            onValueChange = { scrubbing = true; scrubFraction = it },
-            onValueChangeFinished = {
-                onSeek((scrubFraction * durationMs).toLong())
-                scrubbing = false
-            },
-        )
-        Box(Modifier.fillMaxWidth().offset(y = (-9).dp)) {
-            val timeStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
-            val shownMs = (shown * durationMs).toLong()
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(shownMs.time(), style = timeStyle, color = ink(0.55f))
-                Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) { centerLabel() }
-                Text(if (AppSettings.state.collectAsState().value.showTotalDuration) durationMs.time() else "-" + (durationMs - shownMs).coerceAtLeast(0).time(), style = timeStyle, color = ink(0.55f))
-            }
-        }
-    }
-}
-
-@Composable
 private fun HapticsBadge(transientPlaying: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.Vibration, contentDescription = null, tint = ink(0.55f), modifier = Modifier.size(12.dp))
@@ -1267,115 +1254,17 @@ private fun HapticsBadge(transientPlaying: Boolean) {
     }
 }
 
-@Composable
-private fun TransportRow(
-    isPlaying: Boolean,
-    isLoading: Boolean,
-    enabled: Boolean,
-    onPrevious: () -> Unit,
-    onPlayPause: () -> Unit,
-    onNext: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceAround,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val reduceMotion = AppSettings.state.collectAsState().value.reduceMotion
-        val previousMotion = rememberPlayerSkipMotion(reduceMotion)
-        val nextMotion = rememberPlayerSkipMotion(reduceMotion)
-        TransportGlyph(R.drawable.bc_player_previous, "Previous", 53.dp, 53.dp, onPrevious, enabled, heightScale = 0.85f, skip = previousMotion, previous = true)
-        if (isLoading) {
-            Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
-                com.sound.to.haptics.ui.apple.AppleSpinner(color = Color.White, modifier = Modifier.size(38.dp))
-            }
-        } else {
-            PlayPauseGlyph(
-                isPlaying = isPlaying,
-                playIcon = R.drawable.bc_player_play,
-                pauseIcon = R.drawable.bc_player_pause,
-                size = 74.dp,
-                touchSize = 92.dp,
-                enabled = enabled,
-                reduceMotion = AppSettings.state.collectAsState().value.reduceMotion,
-                onClick = onPlayPause,
-            )
-        }
-        TransportGlyph(R.drawable.bc_player_next, "Next", 53.dp, 53.dp, onNext, enabled, heightScale = 0.85f, skip = nextMotion)
-    }
-}
+private val CAR_WORDS = Regex("""\b(car|auto|carplay|android auto|vehicle|sync|uconnect|mylink|mbux|idrive|carkit|car kit)\b""")
 
-@Composable
-private fun TransportGlyph(
-    icon: Int,
-    contentDescription: String,
-    size: Dp,
-    touchSize: Dp,
-    onClick: () -> Unit,
-    enabled: Boolean,
-    heightScale: Float = 1f,
-    skip: PlayerSkipMotion? = null,
-    previous: Boolean = false,
-) {
-    val tap = rememberTap()
-    val interaction = remember { MutableInteractionSource() }
-    val alpha by animateFloatAsState(if (enabled) 1f else 0.3f, label = "transportAlpha")
-    val tint = Color.White.copy(alpha = alpha)
-    Box(
-        Modifier
-            .size(touchSize)
-            .then(if (skip != null) Modifier.playerSkipPressCircle(skip, interaction, enabled, Color.White, size, touchSize) else Modifier.pressScale(interaction, 0.86f))
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled) { tap(); skip?.onTap(); onClick() },
-        contentAlignment = Alignment.Center,
-    ) {
-        val glyphModifier = Modifier.size(size).graphicsLayer { scaleY = heightScale }
-        if (skip != null) {
-            PlayerSkipGlyph(icon, skip, contentDescription, tint, glyphModifier, previous = previous)
-        } else {
-            Icon(painterResource(icon), contentDescription = contentDescription, tint = tint, modifier = glyphModifier)
-        }
-    }
-}
-
-@Composable
-private fun VolumeRow() {
-    val context = LocalContext.current
-    val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    val max = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
-    var level by remember { mutableFloatStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat()) }
-    var dragging by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(700)
-            if (!dragging) level = audio.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat()
-        }
-    }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.AutoMirrored.Rounded.VolumeDown, contentDescription = null, tint = ink(0.5f), modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(10.dp))
-        ThinSlider(
-            value = level,
-            onValueChange = { v ->
-                dragging = true
-                level = v
-                runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, (v * max).roundToInt(), 0) }
-            },
-            onValueChangeFinished = { dragging = false },
-            idleHeight = 6.dp,
-            activeHeight = 10.dp,
-            vibrant = playerChrome(),
-            activeColor = if (playerChrome()) SliderChromeInk else Color.White.copy(alpha = 0.92f),
-            inactiveColor = if (playerChrome()) SliderChromeInk.copy(alpha = SLIDER_TRACK_ALPHA) else Color.White.copy(alpha = 0.26f),
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(10.dp))
-        Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = ink(0.5f), modifier = Modifier.size(20.dp))
-    }
-}
+private val HEADPHONE_NAMES = listOf(
+    "headphone", "headset", "airpods max", "wh-", "qc35", "qc45",
+    "quietcomfort ultra headphones", "momentum 4", "studio pro", "solo", "major iv",
+    "major v", "monitor ii",
+)
 
 @Composable
 private fun ActionRow(
-    bluetoothConnected: Boolean,
+    bluetoothName: String?,
     lyricsOpen: Boolean,
     queueOpen: Boolean,
     shuffle: Boolean,
@@ -1408,8 +1297,13 @@ private fun ActionRow(
             if (modes) {
                 QueueModesPill(shuffle, repeatMode, autoplay, onToggleShuffle, onCycleRepeat, onToggleAutoplay)
             } else {
-                if (bluetoothConnected) {
-                    BottomGlyph(rememberVectorPainter(Icons.Rounded.Headphones), "Audio output", false, onOutput)
+                if (bluetoothName != null) {
+                    val lower = bluetoothName.lowercase()
+                    when {
+                        CAR_WORDS.containsMatchIn(lower) -> BottomGlyph(com.sound.to.haptics.ui.icons.SfIcons.Car, "Audio output", false, onOutput)
+                        HEADPHONE_NAMES.any { it in lower } -> BottomGlyph(com.sound.to.haptics.ui.icons.SfIcons.Bluetooth, "Audio output", false, onOutput)
+                        else -> BottomGlyph(painterResource(R.drawable.bc_output_buds), "Audio output", false, onOutput)
+                    }
                 } else {
                     BottomGlyph(rememberVectorPainter(BitChordIcons.AirPlay), "Audio output", false, onOutput, iconSize = AIRPLAY_GLYPH_SIZE)
                 }
@@ -1462,10 +1356,15 @@ private sealed interface LyricsUi {
 private fun LyricsPanel(
     state: LyricsUi,
     onRetry: () -> Unit,
-    position: () -> Long,
+    playback: com.sound.to.haptics.ui.bitchord.lyrics.PlaybackPosition,
+    isPlaying: Boolean,
     onSeek: (Long) -> Unit,
     picked: Set<Int>?,
     onPick: (Int) -> Unit,
+    onStartPick: (Int) -> Unit,
+    controlsOpen: Boolean,
+    onRevealControls: () -> Unit,
+    onHideControls: () -> Unit,
     trackKey: String = "",
     modifier: Modifier = Modifier,
 ) {
@@ -1508,10 +1407,28 @@ private fun LyricsPanel(
                     Icon(Icons.Rounded.Refresh, contentDescription = "Try again", tint = ink(0.6f), modifier = Modifier.size(16.dp))
                 }
             }
-            is LyricsUi.Ready -> LyricLines(if (AppSettings.state.collectAsState().value.syncedLyrics) s else s.copy(synced = false), position, onSeek, picked, onPick, subLines)
+            is LyricsUi.Ready -> {
+                val shownSynced = s.synced && AppSettings.state.collectAsState().value.syncedLyrics
+                val bc = remember(s, shownSynced) { com.sound.to.haptics.ui.bitchord.lyrics.bcLines(if (shownSynced) s.lines.withIntroGap() else s.lines, shownSynced) }
+                com.sound.to.haptics.ui.bitchord.lyrics.BcLyricsPanel(
+                    lines = bc,
+                    subLines = subLines,
+                    trackKey = trackKey,
+                    playback = playback,
+                    isPlaying = isPlaying,
+                    onSeekToLine = onSeek,
+                    controlsOpen = controlsOpen,
+                    onRevealControls = onRevealControls,
+                    onHideControls = onHideControls,
+                    picked = picked,
+                    onPick = onPick,
+                    onStartPick = onStartPick,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
         if (ready != null && picked == null) {
-            Box(Modifier.align(Alignment.BottomStart).padding(bottom = 10.dp)) {
+            androidx.compose.animation.AnimatedVisibility(controlsOpen, enter = fadeIn(tween(300)), exit = fadeOut(tween(250)), modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 10.dp)) {
                 LyricsModeDisc(
                     icon = Icons.Rounded.Language,
                     description = if (mode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.ROMANIZE) "Show original lyrics" else "Romanize lyrics",
@@ -1522,7 +1439,7 @@ private fun LyricsPanel(
                     mode = if (mode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.ROMANIZE) null else com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.ROMANIZE
                 }
             }
-            Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 10.dp)) {
+            androidx.compose.animation.AnimatedVisibility(controlsOpen, enter = fadeIn(tween(300)), exit = fadeOut(tween(250)), modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 10.dp)) {
                 LyricsModeDisc(
                     icon = Icons.Rounded.Translate,
                     description = if (mode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.TRANSLATE) "Show original lyrics" else "Translate lyrics",
@@ -1597,312 +1514,6 @@ private val STRIP_LINE_HEIGHT = 20.sp
 private const val LYRIC_FADE_FRACTION = 0.28f
 private const val LYRIC_FADE_MIN_MS = 160f
 private const val LYRIC_FADE_MAX_MS = 700f
-
-@Composable
-private fun CurrentLyricStrip(state: LyricsUi, position: () -> Long, durationMs: Long, songKey: String?, onOpen: () -> Unit) {
-    val stripStyle = MaterialTheme.typography.titleMedium.copy(
-        lineHeight = STRIP_LINE_HEIGHT,
-        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
-            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
-            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.None,
-        ),
-    )
-    val introLine = remember(songKey) { LYRICS_INTRO_LINES.random() }
-    val loadingLine = remember(songKey) { LYRICS_LOADING_LINES.random() }
-    Box(Modifier.fillMaxWidth().offset(y = 6.dp)) {
-        when (state) {
-            LyricsUi.Loading -> Text(
-                loadingLine,
-                style = MaterialTheme.typography.titleMedium,
-                color = ink(0.55f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(vertical = 4.dp),
-            )
-            LyricsUi.Unavailable -> LyricsUnavailableLine(songKey)
-            is LyricsUi.Ready -> if (!state.synced) {
-                StripRow(rtl = false, instrumental = true, onOpen = onOpen) {
-                    Text("Open lyrics", style = stripStyle, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            } else {
-                val lines = remember(state.lines) { state.lines.withIntroGap() }
-                val index by remember(lines) { derivedStateOf { LyricsRepository.activeIndex(lines, position()) } }
-                val current = lines.getOrNull(index)
-                val instrumental = current == null || current.text.isEmpty()
-                val firstSung = remember(lines) { lines.indexOfFirst { it.text.isNotEmpty() } }
-                val intro = instrumental && firstSung >= 0 && index < firstSung
-                val text = when {
-                    intro -> introLine
-                    instrumental -> "Instrumental"
-                    else -> current.text
-                }
-                val rtl = readsRightToLeft(listOf(text))
-                StripRow(rtl = rtl, instrumental = instrumental, onOpen = onOpen) {
-                    AnimatedContent(
-                        targetState = Triple(index, current, text),
-                        transitionSpec = {
-                            val ease = androidx.compose.animation.core.FastOutSlowInEasing
-                            slideInVertically(tween(340, easing = ease)) { (it * 0.35f).toInt() } togetherWith
-                                (fadeOut(tween(340, easing = ease)) + slideOutVertically(tween(340, easing = ease)) { -(it * 0.35f).toInt() })
-                        },
-                        label = "currentLyric",
-                    ) { (itemIndex, item, itemText) ->
-                        val itemInstrumental = item == null || item.text.isEmpty()
-                        var boxWidth by remember { mutableStateOf(0) }
-                        var textWidth by remember { mutableStateOf(0) }
-                        val start = lines.getOrNull(itemIndex)?.timeMs ?: 0L
-                        val end = lines.getOrNull(itemIndex + 1)?.timeMs ?: durationMs.takeIf { it > start } ?: (start + 4_000L)
-                        Box(
-                            Modifier
-                                .clipToBounds()
-                                .onSizeChanged { boxWidth = it.width },
-                        ) {
-                            val stripModifier = Modifier
-                                    .wrapContentWidth(Alignment.Start, unbounded = true)
-                                    .onSizeChanged { textWidth = it.width }
-                                    .graphicsLayer {
-                                        if (itemInstrumental) return@graphicsLayer
-                                        val span = (end - start).toFloat()
-                                        val fade = (span * LYRIC_FADE_FRACTION).coerceIn(LYRIC_FADE_MIN_MS, LYRIC_FADE_MAX_MS)
-                                        alpha = 0.78f * ((end - position()).toFloat() / fade).coerceIn(0f, 1f)
-                                        val overflow = (textWidth - boxWidth).coerceAtLeast(0)
-                                        if (overflow > 0) {
-                                            val hold = span * 0.15f
-                                            val t = ((position() - start - hold) / (span - fade - hold * 2f).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                            val eased = t * t * (3f - 2f * t)
-                                            translationX = (if (rtl) 1f else -1f) * overflow * eased
-                                        }
-                                    }
-                            val stripTimed = item?.timed
-                            if (stripTimed != null && !itemInstrumental) {
-                                SweptLyricText(
-                                    itemText,
-                                    stripTimed,
-                                    position,
-                                    stripStyle.forLyrics(rtl).forScript(itemText),
-                                    dimAlpha = UNSUNG_ALPHA_STRIP,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    feather = false,
-                                    modifier = stripModifier,
-                                )
-                            } else {
-                                Text(
-                                    itemText,
-                                    style = stripStyle.forLyrics(rtl && !itemInstrumental).forScript(itemText),
-                                    color = if (itemInstrumental) Color.White.copy(alpha = 0.5f) else Color.White,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = stripModifier,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StripRow(rtl: Boolean, instrumental: Boolean, onOpen: () -> Unit, content: @Composable () -> Unit) {
-    androidx.compose.runtime.CompositionLocalProvider(
-        androidx.compose.ui.platform.LocalLayoutDirection provides if (rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr,
-    ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onOpen)
-                .padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (instrumental) {
-                Icon(BitChordIcons.Instrumental, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-            }
-            Box(Modifier.weight(1f, fill = false)) { content() }
-            Spacer(Modifier.width(6.dp))
-            Icon(
-                BitChordIcons.ChevronRight,
-                contentDescription = null,
-                tint = ink(0.5f),
-                modifier = Modifier.size(14.dp).graphicsLayer { if (rtl) scaleX = -1f },
-            )
-        }
-    }
-}
-
-@Composable
-private fun LyricsUnavailableLine(songKey: String?) {
-    var visible by remember(songKey) { mutableStateOf(true) }
-    LaunchedEffect(songKey) { delay(5_000L); visible = false }
-    val alpha by animateFloatAsState(if (visible) 0.55f else 0f, tween(900), label = "lyricsUnavailable")
-    Text(
-        "Lyrics not available",
-        style = MaterialTheme.typography.titleMedium,
-        color = Color.White,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(vertical = 4.dp).graphicsLayer { this.alpha = alpha },
-    )
-}
-
-@Composable
-private fun LyricLines(state: LyricsUi.Ready, position: () -> Long, onSeek: (Long) -> Unit, picked: Set<Int>?, onPick: (Int) -> Unit, subLines: List<String>? = null) {
-    val listState = rememberLazyListState()
-    val lines = remember(state.lines, state.synced) { if (state.synced) state.lines.withIntroGap() else state.lines }
-    val blurUnfocused = AppSettings.state.collectAsState().value.let { it.lyricsBlur && !it.reduceDynamicBlur }
-    val active by remember(state) {
-        derivedStateOf { if (state.synced) LyricsRepository.activeIndex(lines, position()) else -1 }
-    }
-    val scrollTarget by remember(state) {
-        derivedStateOf { if (state.synced) LyricsRepository.activeIndex(lines, position() + SCROLL_LEAD_MS) else -1 }
-    }
-    var userScrolledAt by remember { mutableLongStateOf(0L) }
-    var autoScrolling by remember { mutableStateOf(false) }
-    var userScrolling by remember { mutableStateOf(false) }
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            if (!autoScrolling) {
-                userScrolling = true
-                userScrolledAt = System.currentTimeMillis()
-            }
-        } else if (userScrolling) {
-            userScrolling = false
-            userScrolledAt = System.currentTimeMillis()
-        }
-    }
-    val density = LocalDensity.current
-    val anchorPx = with(density) { 96.dp.roundToPx() }
-    var placed by remember(state) { mutableStateOf(false) }
-    LaunchedEffect(scrollTarget, userScrolledAt, picked == null) {
-        val target = scrollTarget
-        if (!state.synced || target < 0 || picked != null) return@LaunchedEffect
-        if (!placed) { listState.scrollToItem(target, -anchorPx); placed = true; return@LaunchedEffect }
-        val wait = LYRICS_RESUME_MS - (System.currentTimeMillis() - userScrolledAt)
-        if (wait > 0) delay(wait)
-        if (userScrolling) return@LaunchedEffect
-        autoScrolling = true
-        try {
-            val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
-            if (visible != null) {
-                listState.animateScrollBy((visible.offset - anchorPx).toFloat(), tween(if (wait > 0) 900 else LYRIC_SCROLL_MS, easing = LYRIC_EASING))
-            } else {
-                listState.animateScrollToItem(target, -anchorPx)
-            }
-        } finally {
-            autoScrolling = false
-        }
-    }
-    val intro = remember(state) { Animatable(0f) }
-    LaunchedEffect(state) { intro.animateTo(1f, tween(900, easing = LinearEasing)) }
-    val introFrom = remember(state) { (active - 1).coerceAtLeast(0) }
-    val rtl = remember(lines) { readsRightToLeft(lines.map { it.text }) }
-    val style = if (state.synced) {
-        MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, lineHeight = 41.sp, fontWeight = FontWeight.W800)
-    } else {
-        MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, lineHeight = 38.sp, fontWeight = FontWeight.W800)
-    }.forLyrics(rtl)
-    Column(Modifier.fillMaxSize()) {
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxWidth().weight(1f).fadingEdges(),
-        contentPadding = PaddingValues(top = 30.dp, bottom = 420.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
-        itemsIndexed(lines, key = { i, _ -> i }) { index, line ->
-            if (line.text.isEmpty()) {
-                GapDotsRow(
-                    start = line.timeMs,
-                    until = lines.getOrNull(index + 1)?.timeMs ?: (line.timeMs + MIN_GAP_MS),
-                    active = state.synced && index == active,
-                    position = position,
-                    rtl = rtl,
-                )
-                return@itemsIndexed
-            }
-            val distance = if (active < 0) 0 else abs(index - active)
-            val targetAlpha = when {
-                !state.synced -> 0.95f
-                index == active -> 1f
-                else -> LINE_FALLOFF_ALPHA[distance.coerceAtMost(LINE_FALLOFF_ALPHA.lastIndex)]
-            }
-            val alpha by animateFloatAsState(targetAlpha, tween(400, easing = LYRIC_EASING), label = "lyricAlpha")
-            val scale by animateFloatAsState(
-                if (!state.synced || index == active) 1f else 0.98f,
-                tween(400, easing = LYRIC_EASING),
-                label = "lyricScale",
-            )
-            val rise = (index - introFrom).coerceIn(0, 8)
-            val lag = remember { Animatable(0f) }
-            LaunchedEffect(scrollTarget) {
-                val step = index - scrollTarget
-                if (!state.synced || scrollTarget < 0 || step !in 1..STAGGER_STEPS) return@LaunchedEffect
-                lag.snapTo(1f)
-                delay((step * STAGGER_FRACTION * LYRIC_SCROLL_MS).toLong())
-                lag.animateTo(0f, tween(LYRIC_SETTLE_MS, easing = LYRIC_EASING))
-            }
-            val picking = picked != null
-            val isPicked = picked?.contains(index) == true
-            val blur = if (!picking && blurUnfocused && state.synced && index != active) LINE_FALLOFF_BLUR[distance.coerceAtMost(LINE_FALLOFF_BLUR.lastIndex)] else 0.dp
-            val card by animateFloatAsState(if (!picking) 0f else if (isPicked) 0.2f else 0.07f, tween(260), label = "pickCard")
-            val pickAlpha by animateFloatAsState(if (!picking || isPicked) 1f else 0.42f, tween(260), label = "pickAlpha")
-            val sub = subLines?.getOrNull(index)?.takeIf { it.isNotBlank() }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        val t = ((intro.value * 900f - rise * 60f) / 420f).coerceIn(0f, 1f)
-                        val eased = LYRIC_EASING.transform(t)
-                        this.alpha = (if (picking) 1f else alpha) * eased * pickAlpha
-                        translationY = (1f - eased) * 28.dp.toPx() + lag.value * STAGGER_LIFT.toPx()
-                        scaleX = scale
-                        scaleY = scale
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (rtl) 1f else 0f, 0.5f)
-                    }
-                    .then(if (blur > 0.dp) Modifier.blur(blur) else Modifier)
-                    .clip(RoundedCornerShape(if (picking) 18.dp else 10.dp))
-                    .background(Color.White.copy(alpha = card))
-                    .combinedClickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { if (picking) onPick(index) else if (state.synced) onSeek(line.timeMs) },
-                        onLongClick = { if (!picking) onPick(index) },
-                    )
-                    .padding(horizontal = if (picking) 14.dp else 0.dp, vertical = 10.dp),
-            ) {
-                val timed = line.timed
-                if (timed != null && state.synced && index == active && !picking) {
-                    SweptLyricText(line.text, timed, position, style.forScript(line.text), dimAlpha = UNSUNG_ALPHA, fill = true, glow = true, modifier = Modifier.fillMaxWidth())
-                } else {
-                    Text(line.text, style = style.forScript(line.text), color = Color.White, modifier = Modifier.fillMaxWidth())
-                }
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = sub != null,
-                    enter = fadeIn(tween(460)) + androidx.compose.animation.expandVertically(tween(460, easing = LYRIC_EASING)),
-                    exit = fadeOut(tween(260)) + androidx.compose.animation.shrinkVertically(tween(260)),
-                ) {
-                    Text(
-                        sub.orEmpty(),
-                        style = style.copy(fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.W600, textDirection = androidx.compose.ui.text.style.TextDirection.Content),
-                        color = ink(0.85f),
-                        modifier = Modifier.fillMaxWidth().offset(y = (-2).dp),
-                    )
-                }
-            }
-        }
-        item(key = "source") {
-            Text(
-                "Lyrics from ${state.source}" + if (state.synced) " · synced" else "",
-                style = MaterialTheme.typography.labelMedium.copy(textAlign = if (rtl) TextAlign.Right else TextAlign.Left),
-                color = ink(0.45f),
-                modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
-            )
-        }
-    }
-    }
-}
 
 @Composable
 private fun LyricsSkeleton(modifier: Modifier = Modifier) {
@@ -2228,65 +1839,13 @@ private fun LyricsProviderSheet(current: String?, states: Map<String, ProviderSt
     }
 }
 
-@Composable
-private fun HapticsMenu(
-    sensitivity: Float,
-    onSensitivity: (Float) -> Unit,
-    transientPlaying: Boolean,
-    transientApplying: Boolean,
-    onRebuild: () -> Unit,
-) {
-    val transient = AppSettings.state.collectAsState().value.hapticEngine == HapticEngine.TRANSIENT
-    Column(Modifier.fillMaxWidth()) {
-        Text(
-            "Haptics",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-        )
-        Text(
-            if (transient) "Transient engine · sharp taps on every hit" else "Continuous engine · smooth texture",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 6.dp),
-        )
-        com.sound.to.haptics.ui.apple.AppleSliderRow(
-            title = "Intensity",
-            subtitle = "Haptic channel strength",
-            icon = Icons.Rounded.Vibration,
-            valueText = "${(sensitivity * 100).roundToInt()}%",
-            value = sensitivity,
-            onValueChange = onSensitivity,
-        )
-        if (transient) {
-            com.sound.to.haptics.ui.apple.AppleDivider()
-            com.sound.to.haptics.ui.TransientMixerSection(ready = transientPlaying, applying = transientApplying)
-        }
-        Spacer(Modifier.height(10.dp))
-        com.sound.to.haptics.ui.apple.ApplePillButton(
-            "Rebuild Haptic Track",
-            onClick = onRebuild,
-            icon = Icons.Rounded.Refresh,
-            filled = false,
-            height = 46.dp,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-        )
-    }
-}
-
-private fun convertStages(stems: Boolean) = if (stems) {
-    listOf(
-        ConvertStage.DOWNLOADING to "Preparing audio",
-        ConvertStage.BUILDING to "Encoding song",
-        ConvertStage.SEPARATING to "Isolating drums and bass",
-    )
-} else {
-    listOf(
-        ConvertStage.DOWNLOADING to "Preparing audio",
-        ConvertStage.BUILDING to "Generating haptic track",
-        ConvertStage.SEPARATING to "Separating instruments",
-    )
-}
+private val convertStages = listOf(
+    ConvertStage.DOWNLOADING to "Preparing audio",
+    ConvertStage.BUILDING to "Generating haptic track",
+    ConvertStage.DETECTING to "Detecting transients",
+    ConvertStage.SENDING_TO_PC to "Sending audio to PC",
+    ConvertStage.RECEIVING_FROM_PC to "Receiving from PC",
+)
 
 @Composable
 fun BcConverting(state: ConvertState, thumbnailUrl: String?, onCancel: () -> Unit, onClose: () -> Unit) {
@@ -2323,12 +1882,16 @@ fun BcConverting(state: ConvertState, thumbnailUrl: String?, onCancel: () -> Uni
                 modifier = Modifier.fillMaxWidth(0.62f).aspectRatio(1f).playerSheetTarget(com.sound.to.haptics.ui.motion.LocalPlayerSheet.current, 10.dp).graphicsLayer { scaleX = 0.96f; scaleY = 0.96f }.shadow(18.dp, shape),
             )
             Spacer(Modifier.height(28.dp))
-            val context = androidx.compose.ui.platform.LocalContext.current
-            val stems = remember {
-                AppSettings.state.value.hapticEngine == HapticEngine.TRANSIENT &&
-                    com.sound.to.haptics.haptics.stems.StemModel.isReady(context)
+            val settings by AppSettings.state.collectAsState()
+            val transient = settings.hapticEngine == HapticEngine.TRANSIENT
+            val pc = settings.transientSource == com.sound.to.haptics.settings.TransientSource.PC
+            val stages = convertStages.filter { (stage, _) ->
+                state.stage == stage || when (stage) {
+                    ConvertStage.DETECTING -> transient && !pc
+                    ConvertStage.SENDING_TO_PC, ConvertStage.RECEIVING_FROM_PC -> transient && pc
+                    else -> true
+                }
             }
-            val stages = convertStages(stems || state.stage == ConvertStage.SEPARATING)
             AnimatedContent(state.stage, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) }, label = "convertStage") { stage ->
                 Text(
                     stages.firstOrNull { it.first == stage }?.second ?: "Processing",
@@ -2353,7 +1916,7 @@ fun BcConverting(state: ConvertState, thumbnailUrl: String?, onCancel: () -> Uni
             }
             Spacer(Modifier.height(14.dp))
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                stages.filter { it.first != ConvertStage.SEPARATING || stems || state.stage == ConvertStage.SEPARATING }.forEach { (stage, label) ->
+                stages.forEach { (stage, label) ->
                     val done = state.stage.ordinal > stage.ordinal
                     val active = state.stage == stage
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2404,7 +1967,7 @@ fun BcMiniPlayer(
     Box(
         modifier
             .fillMaxWidth()
-            .height(62.dp)
+            .height(54.dp)
             .glassSurface(shape)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { tap(); onOpen() }
             .pointerInput(sheet) {
@@ -2428,7 +1991,7 @@ fun BcMiniPlayer(
             Modifier.fillMaxSize().padding(start = 12.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BcArtwork(item.thumbnailUrl, px = 226, shape = RoundedCornerShape(8.dp), modifier = Modifier.size(40.dp).playerSheetSource(sheet, 8.dp))
+            BcArtwork(item.thumbnailUrl, px = 226, shape = RoundedCornerShape(8.dp), modifier = Modifier.size(36.dp).playerSheetSource(sheet, 8.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(item.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -2504,50 +2067,10 @@ private const val GAP_REST_SCALE = 0.76f
 private val GAP_ROW_HEIGHT = 40.dp
 private val GAP_ROW_SPACING = 16.dp
 
-@Composable
-private fun GapDotsRow(start: Long, until: Long, active: Boolean, position: () -> Long, rtl: Boolean) {
-    val swell by animateFloatAsState(
-        if (active) 1f else 0f,
-        tween(if (active) 400 else 350, easing = LYRIC_EASING),
-        label = "gapSwell",
-    )
-    Box(
-        Modifier.fillMaxWidth().height((GAP_ROW_HEIGHT + GAP_ROW_SPACING) * swell).clipToBounds(),
-        contentAlignment = if (rtl) Alignment.CenterEnd else Alignment.CenterStart,
-    ) {
-        androidx.compose.foundation.Canvas(
-            Modifier
-                .padding(vertical = 10.dp)
-                .size(width = GAP_DOT_SIZE * GAP_DOTS + GAP_DOT_GAP * (GAP_DOTS - 1), height = GAP_DOT_SIZE)
-                .graphicsLayer {
-                    val grow = GAP_REST_SCALE + (1f - GAP_REST_SCALE) * swell
-                    scaleX = grow
-                    scaleY = grow
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (rtl) 1f else 0f, 0.5f)
-                    alpha = swell
-                },
-        ) {
-            val through = ((position() - start).toFloat() / (until - start).coerceAtLeast(1L)).coerceIn(0f, 1f)
-            val radius = GAP_DOT_SIZE.toPx() / 2f
-            val stride = (GAP_DOT_SIZE + GAP_DOT_GAP).toPx()
-            drawIntoCanvas { canvas ->
-                repeat(GAP_DOTS) { dot ->
-                    val lit = (through * GAP_DOTS - dot).coerceIn(0f, 1f)
-                    val slot = if (rtl) GAP_DOTS - 1 - dot else dot
-                    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                        color = android.graphics.Color.argb(((GAP_DOT_REST + (1f - GAP_DOT_REST) * lit) * 255).toInt(), 255, 255, 255)
-                        val soft = radius * 0.45f * (1f - lit)
-                        if (soft > 0.5f) maskFilter = android.graphics.BlurMaskFilter(soft, android.graphics.BlurMaskFilter.Blur.NORMAL)
-                    }
-                    canvas.nativeCanvas.drawCircle(radius + slot * stride, size.height / 2f, radius, paint)
-                }
-            }
-        }
-    }
-}
-
 private val TITLE_ROW_HEIGHT = 60.dp
 private val ART_TITLE_GAP = 20.dp
+private val TITLE_DECK_GAP = 20.dp
+private val ART_TRIM = 40.dp
 
 private val VazirmatnFamily = androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(R.font.vazirmatn_regular))
 
@@ -2564,3 +2087,61 @@ internal fun phoneLabel(accountName: String?): String {
     val first = accountName?.trim()?.split(Regex("\\s+"))?.firstOrNull()?.takeIf { it.isNotBlank() }
     return if (first != null) "$first\u2019s Phone" else "This phone"
 }
+
+internal fun nerdStatsLine(sourceFormat: String?, pickedKbps: Int?): String {
+    val codec = sourceFormat?.substringBefore(" · ")?.takeIf { it.isNotBlank() } ?: "Vorbis"
+    val kbps = sourceFormat?.substringAfter(" · ", "")?.removeSuffix(" kbps")?.toIntOrNull() ?: pickedKbps
+    val surround = codec.contains("Atmos", true) || codec.contains("E-AC-3", true)
+    val rate = when {
+        surround || codec.equals("Opus", true) -> "48 kHz"
+        else -> "44.1 kHz"
+    }
+    val channels = if (surround) "5.1 Surround" else "Stereo"
+    return listOfNotNull(codec, rate, channels, kbps?.let { "$it kbps" }).joinToString(" · ")
+}
+
+@Composable
+private fun SlidingPlayerDeck(
+    visible: Boolean,
+    reveal: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    fadeIn: () -> Boolean = { false },
+    content: @Composable () -> Unit,
+) {
+    var mounted by remember { mutableStateOf(visible) }
+    val alpha = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(visible) {
+        if (visible) {
+            if (fadeIn() && reveal.value < 1f) {
+                alpha.snapTo(0f)
+                reveal.snapTo(1f)
+                mounted = true
+                alpha.animateTo(1f, tween(PLAYER_DECK_FADE_IN_MS, easing = androidx.compose.animation.core.LinearEasing))
+            } else {
+                alpha.snapTo(1f)
+                mounted = true
+                reveal.animateTo(1f, tween(PLAYER_DECK_SLIDE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            }
+        } else {
+            reveal.animateTo(0f, tween(PLAYER_DECK_SLIDE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            mounted = false
+        }
+    }
+    if (mounted) {
+        Box(
+            Modifier
+                .graphicsLayer {
+                    this.alpha = alpha.value
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                }
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints.copy(minHeight = 0))
+                    val height = (placeable.height * reveal.value).roundToInt().coerceIn(constraints.minHeight, constraints.maxHeight)
+                    layout(placeable.width, height) { placeable.placeRelative(0, 0) }
+                },
+        ) { content() }
+    }
+}
+
+private const val PLAYER_DECK_SLIDE_MS = 420
+private const val PLAYER_DECK_FADE_IN_MS = 700
+private const val LYRICS_CONTROLS_IDLE_MS = 5_000L

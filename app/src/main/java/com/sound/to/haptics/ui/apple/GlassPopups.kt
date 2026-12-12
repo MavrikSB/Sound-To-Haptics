@@ -1,5 +1,7 @@
 package com.sound.to.haptics.ui.apple
 
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.border
 import androidx.activity.compose.BackHandler
@@ -36,6 +38,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -134,15 +137,7 @@ internal fun Modifier.glassCard(radius: Int, capsule: Boolean = false): Modifier
 }
 
 @Composable
-fun AppleAlert(
-    title: String,
-    message: String?,
-    confirmLabel: String,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-    destructive: Boolean = false,
-    dismissLabel: String? = "Cancel",
-) {
+fun AlertShell(onDismiss: () -> Unit, content: @Composable ColumnScope.(close: (() -> Unit) -> Unit) -> Unit) {
     InOverlay {
         var shown by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { shown = true }
@@ -153,53 +148,27 @@ fun AppleAlert(
             scope.launch { kotlinx.coroutines.delay(170); then() }
         }
         BackHandler { close(onDismiss) }
-        val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
-        val content = if (light) Color.Black else Color.White
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.Center) {
             AnimatedVisibility(shown, enter = fadeIn(tween(180)), exit = fadeOut(tween(140))) {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(if (light) Color(0xFF29293A).copy(alpha = 0.23f) else Color(0xFF121212).copy(alpha = 0.56f))
+                        .background(Color.Black.copy(alpha = 0.28f))
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { close(onDismiss) },
                 )
             }
             AnimatedVisibility(
                 shown,
-                enter = fadeIn(tween(180)) + scaleIn(initialScale = 1.08f, animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)),
-                exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.94f, animationSpec = tween(170)),
+                enter = fadeIn(tween(180)) + scaleIn(initialScale = 1.12f, animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)),
+                exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.94f, animationSpec = tween(160)),
             ) {
-                Column(
-                    Modifier
-                        .padding(40.dp)
-                        .widthIn(max = 420.dp)
-                        .glassCard(48)
-                        .fillMaxWidth(),
-                ) {
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp),
-                        fontWeight = FontWeight.SemiBold,
-                        color = content,
-                        modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 24.dp, bottom = 8.dp),
-                    )
-                    if (message != null) {
-                        Text(
-                            message,
-                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp),
-                            color = content.copy(alpha = 0.68f),
-                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 4.dp),
-                        )
-                    }
-                    Row(
-                        Modifier.padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 24.dp).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        if (dismissLabel != null) {
-                            AlertCapsule(dismissLabel, accent = null, Modifier.weight(1f)) { close(onDismiss) }
-                        }
-                        AlertCapsule(confirmLabel, accent = if (destructive) Color(0xFFFF3B30) else GlassAccentRed, Modifier.weight(1f)) { close(onConfirm) }
-                    }
+                PlayerStyle(on = isLiquidGlassSupported() && com.sound.to.haptics.ui.theme.LocalLiquidGlass.current) {
+                    Column(
+                        Modifier
+                            .width(270.dp)
+                            .glassCard(14)
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+                    ) { content(::close) }
                 }
             }
         }
@@ -207,37 +176,71 @@ fun AppleAlert(
 }
 
 @Composable
-private fun AlertCapsule(text: String, accent: Color?, modifier: Modifier, onClick: () -> Unit) {
-    val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val neutral = if (light) Color.Black else Color.White
-    if (com.sound.to.haptics.ui.theme.LocalLiquidGlass.current && isLiquidGlassSupported()) {
-        com.sound.to.haptics.ui.liquid.components.LiquidButton(
-            onClick = onClick,
-            backdrop = LocalAppBackdrop.current,
-            tint = accent ?: Color.Unspecified,
-            surfaceColor = if (accent == null) neutral.copy(alpha = 0.08f) else Color.Unspecified,
-            modifier = modifier.height(48.dp),
-        ) {
+fun AlertHeader(title: String, message: String?) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 19.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.W600),
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        if (message != null) {
             Text(
-                text,
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-                fontWeight = FontWeight.Medium,
-                color = if (accent == null) neutral else Color.White,
-                maxLines = 1,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
+                message,
+                modifier = Modifier.padding(top = 4.dp),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
             )
         }
-    } else {
-        Box(
-            modifier
-                .height(48.dp)
-                .clip(Capsule())
-                .background((accent ?: neutral).copy(alpha = if (accent == null) 0.1f else 0.18f))
-                .clickable(onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(text, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp), fontWeight = FontWeight.Medium, color = accent ?: neutral, maxLines = 1)
+    }
+}
+
+@Composable
+fun AlertAction(label: String, emphasised: Boolean, onClick: () -> Unit, destructive: Boolean = false, enabled: Boolean = true) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .background(if (pressed) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f) else Color.Transparent)
+            .clickable(enabled = enabled, indication = null, interactionSource = interaction, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = if (emphasised) FontWeight.W600 else FontWeight.W400),
+            color = (if (destructive) Color(0xFFFF3B30) else MaterialTheme.colorScheme.primary).copy(alpha = if (enabled) 1f else 0.4f),
+        )
+    }
+}
+
+@Composable
+fun AlertRule(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(0.5.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)))
+}
+
+@Composable
+fun AppleAlert(
+    title: String,
+    message: String?,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    destructive: Boolean = false,
+    dismissLabel: String? = "Cancel",
+) {
+    AlertShell(onDismiss) { close ->
+        AlertHeader(title, message)
+        AlertRule()
+        AlertAction(confirmLabel, emphasised = true, destructive = destructive, onClick = { close(onConfirm) })
+        if (dismissLabel != null) {
+            AlertRule()
+            AlertAction(dismissLabel, emphasised = false, onClick = { close(onDismiss) })
         }
     }
 }

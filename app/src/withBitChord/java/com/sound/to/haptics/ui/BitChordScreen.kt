@@ -1,5 +1,7 @@
 package com.sound.to.haptics.ui
 
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import android.content.Context
@@ -115,6 +117,7 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
     val convertState by viewModel.convertState.collectAsState()
     val likes by viewModel.likedOverrides.collectAsState()
     val pinned by viewModel.pinned.collectAsState()
+    val downloadingPlaylist by viewModel.downloadingPlaylist.collectAsState()
     val context = LocalContext.current
     val lyricsRepository = remember { LyricsRepository(context) }
     val online = rememberIsOnline()
@@ -149,7 +152,11 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
             ?: BitChordSongItem(id, convertState.title.orEmpty(), convertState.artist.orEmpty(), null, 0L))
             .let { if (it.thumbnailUrl.isNullOrBlank()) it.copy(thumbnailUrl = convertState.thumbnailUrl) else it }
     }
-    val nowItem = connection.currentItem ?: convertingSong
+    val nowItem = if (convertState.active) convertingSong ?: connection.currentItem else connection.currentItem ?: convertingSong
+    var lastConvert by remember { mutableStateOf(convertState) }
+    if (convertState.active) lastConvert = convertState
+    var cancelling by remember { mutableStateOf(false) }
+    LaunchedEffect(playerOpen) { if (playerOpen) cancelling = false }
     val hasSomething = connection.currentItem != null || convertState.active
 
     LaunchedEffect(hasSomething, playerOpen) {
@@ -178,8 +185,8 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
         val homeTopFade = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
         val page = when {
             !signedIn -> BcPage.WELCOME
+            browse.selectedArtist != null && (browse.artistOnTop || browse.selectedCollection == null) -> BcPage.ARTIST
             browse.selectedCollection != null -> BcPage.COLLECTION
-            browse.selectedArtist != null -> BcPage.ARTIST
             searchOpen -> BcPage.SEARCH
             else -> BcPage.HOME
         }
@@ -218,7 +225,7 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                             bottomInset = pageInset,
                             topFade = homeTopFade,
                             actions = BcHomeActions(
-                                onOpenSearch = { searchOpen = true },
+                                onOpenSearch = { viewModel.loadRecentSearches(); searchOpen = true },
                                 onAccount = { showSignOut = true },
                                 onPlayList = play,
                                 onOpenPlaylist = viewModel::openPlaylist,
@@ -243,7 +250,22 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                             onQueryChange = viewModel::updateQuery,
                             onSearch = viewModel::search,
                             onSuggestion = { viewModel.updateQuery(it); viewModel.search() },
-                            onPlay = play,
+                            onPlay = { items, index ->
+                                items.getOrNull(index)?.let { viewModel.rememberSearch(com.sound.to.haptics.bitchord.RecentSearchItem(it.videoId, it.title, it.artist, it.thumbnailUrl, "song")) }
+                                play(items, index)
+                            },
+                            onOpenBrowse = { item ->
+                                val kind = if (item.type == com.sound.to.haptics.bitchord.data.model.BrowseType.ARTIST) "artist" else "album"
+                                viewModel.rememberSearch(com.sound.to.haptics.bitchord.RecentSearchItem(item.browseId, item.title, item.subtitle, item.thumbnailUrl, kind))
+                                viewModel.openBrowse(item.browseId, item.title, item.thumbnailUrl)
+                            },
+                            onRecent = { recent ->
+                                viewModel.rememberSearch(recent)
+                                if (recent.kind == "song") {
+                                    play(listOf(BitChordSongItem(recent.id, recent.title, recent.subtitle, recent.thumbnailUrl, 0L)), 0)
+                                } else viewModel.openBrowse(recent.id, recent.title, recent.thumbnailUrl)
+                            },
+                            onClearRecents = viewModel::clearRecentSearches,
                             onClose = {
                                 searchOpen = false
                                 viewModel.updateQuery("")
@@ -293,6 +315,9 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                                         onTogglePin = { viewModel.togglePin(collection.id) },
                                         savedCount = viewModel::savedCount,
                                         onDeleteDownloads = viewModel::deleteSavedAll,
+                                        onDownloadAll = { viewModel.downloadAll(collection.id, collection.name, it) },
+                                        downloading = downloadingPlaylist == collection.id,
+                                        onCancelDownload = viewModel::cancelDownloadAll,
                                         formatLabel = viewModel::formatLabel,
                                     ),
                                 )
@@ -336,7 +361,7 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                     com.sound.to.haptics.ui.bitchord.BcHomeTopButtons(
                         accountName = connection.accountName,
                         accountAvatar = connection.accountAvatar,
-                        onSearch = { searchOpen = true },
+                        onSearch = { viewModel.loadRecentSearches(); searchOpen = true },
                         onAccount = { showSignOut = true },
                     )
                 }
@@ -349,7 +374,7 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                     exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(180)),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(start = 12.dp, end = 12.dp, bottom = shellInset + 8.dp),
+                        .padding(start = com.sound.to.haptics.ui.components.GLASS_TAB_BAR_GUTTER, end = com.sound.to.haptics.ui.components.GLASS_TAB_BAR_GUTTER, bottom = shellInset + 8.dp),
                 ) {
                     if (nowItem != null) {
                         BcMiniPlayer(
@@ -374,7 +399,7 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                 art = {
                     val fadeFoot = AppSettings.state.collectAsState().value.fullBleedArtwork
                     com.sound.to.haptics.ui.bitchord.BcArtwork(
-                        (connection.currentItem ?: convertingSong)?.thumbnailUrl,
+                        nowItem?.thumbnailUrl,
                         px = 1080,
                         shape = androidx.compose.ui.graphics.RectangleShape,
                         border = false,
@@ -398,16 +423,16 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                 },
             ) {
                 AnimatedContent(
-                    targetState = convertState.active,
+                    targetState = convertState.active || cancelling,
                     transitionSpec = { (fadeIn(tween(300)) + scaleIn(initialScale = 0.98f)) togetherWith fadeOut(tween(200)) },
                     label = "playerOrConvert",
                     modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } },
                 ) { converting ->
                     if (converting) {
                         BcConverting(
-                            state = convertState,
-                            thumbnailUrl = convertingSong?.thumbnailUrl,
-                            onCancel = viewModel::cancelConvert,
+                            state = if (convertState.active) convertState else lastConvert,
+                            thumbnailUrl = convertingSong?.thumbnailUrl ?: lastConvert.thumbnailUrl,
+                            onCancel = { cancelling = true; playerOpen = false; viewModel.cancelConvert() },
                             onClose = { playerOpen = false },
                         )
                     } else {
@@ -447,7 +472,6 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                                 onPlayAutoplay = viewModel::playAutoplay,
                                 onRemoveAutoplay = viewModel::removeAutoplay,
                                 onMoveAutoplay = viewModel::moveAutoplay,
-                                onStartRadio = viewModel::startRadio,
                                 onPlayNext = viewModel::playNext,
                                 onAddToQueue = viewModel::addToQueue,
                                 isSaved = viewModel::isSaved,
@@ -485,7 +509,6 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                     actions = com.sound.to.haptics.ui.bitchord.SongMenuActions(
                         onToggleLike = { viewModel.toggleLike(song.videoId) },
                         onAddToPlaylist = {},
-                        onStartRadio = { viewModel.startRadio(song); playerOpen = true },
                         onPlayNext = { viewModel.playNext(song) },
                         onAddToQueue = { viewModel.addToQueue(song) },
                         isSaved = { viewModel.isSaved(song.videoId) },
@@ -495,7 +518,6 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                         onOpenArtist = { id, name -> viewModel.openBrowse(id, name, null) },
                         onSongInfo = {},
                         onLyricsOffset = {},
-                        onHaptics = {},
                         signedIn = false,
                         playerRows = false,
                     ),
@@ -505,12 +527,13 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
         }
 
         if (showSignOut) {
-            com.sound.to.haptics.ui.apple.AppleAlert(
-                title = "Sign out of ${connection.accountName ?: "YouTube Music"}?",
-                message = "Your YouTube Music session is forgotten on this device. Playlists and likes stay with your account; haptic tracks stay on this device.",
-                confirmLabel = "Sign Out",
-                destructive = true,
-                onConfirm = { showSignOut = false; viewModel.signOut() },
+            com.sound.to.haptics.ui.bitchord.AccountProfileSelector(
+                accounts = connection.accounts,
+                activeAccountId = connection.activeAccountId,
+                activeProfileId = connection.activeProfileId,
+                onSelect = { account, profile -> viewModel.selectAccount(account.accountId, profile.profileId) },
+                onAddAccount = { showSignOut = false; viewModel.beginLogin() },
+                onRemoveAccount = { account -> viewModel.removeAccount(account.accountId) },
                 onDismiss = { showSignOut = false },
             )
         }

@@ -67,11 +67,6 @@ object StemModel {
                 else -> State.Missing
             }
         }
-        if (!isReady(context) && com.sound.to.haptics.settings.AppSettings.state.value.hapticEngine ==
-            com.sound.to.haptics.settings.HapticEngine.TRANSIENT
-        ) {
-            com.sound.to.haptics.settings.AppSettings.setHapticEngine(com.sound.to.haptics.settings.HapticEngine.CONTINUOUS)
-        }
     }
 
     fun delete(context: Context) {

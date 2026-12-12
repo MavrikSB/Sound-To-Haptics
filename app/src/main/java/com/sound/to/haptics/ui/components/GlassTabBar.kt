@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.togetherWith
 import com.sound.to.haptics.ui.liquid.backdrop.Backdrop
 import com.sound.to.haptics.ui.liquid.components.LiquidBottomTab
 import com.sound.to.haptics.ui.liquid.components.LiquidBottomTabs
@@ -63,6 +64,17 @@ fun GlassTabBar(
     onSelect: (Int) -> Unit,
     backdrop: Backdrop,
     modifier: Modifier = Modifier,
+) {
+    ExpandedTabBar(tabs, selectedIndex, onSelect, backdrop, modifier)
+}
+
+@Composable
+private fun ExpandedTabBar(
+    tabs: List<GlassTab>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    backdrop: Backdrop,
+    modifier: Modifier,
 ) {
     if (!com.sound.to.haptics.ui.theme.LocalLiquidGlass.current) {
         StandardTabBar(tabs, selectedIndex, onSelect, modifier)

@@ -230,11 +230,25 @@ fun BcHomePage(
         }
 
         item(key = "playlists") {
+            val webDav by com.sound.to.haptics.bitchord.data.remote.MusicServers.webDav.collectAsState()
+            val smb by com.sound.to.haptics.bitchord.data.remote.MusicServers.smb.collectAsState()
             Column(Modifier.padding(bottom = 26.dp)) {
                 BcSectionHeader("Your playlists")
                 ShelfRow(contentPadding = PaddingValues(horizontal = PAGE_GUTTER), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     item(key = "liked") {
                         BcShelfCard(title = "Liked Music", subtitle = "Auto playlist", thumbnailUrl = null, onClick = actions.onOpenLiked, art = { LikedMusicArt() })
+                    }
+                    if (webDav.configured) {
+                        item(key = "webdav") {
+                            val library = BitChordPlaylistItem(com.sound.to.haptics.bitchord.data.webdav.WebDavConfig.BROWSE_ID, "WebDAV", null, "Music on your server")
+                            BcShelfCard(title = library.name, subtitle = library.subtitle, thumbnailUrl = null, onClick = { actions.onOpenPlaylist(library) })
+                        }
+                    }
+                    if (smb.configured) {
+                        item(key = "smb") {
+                            val library = BitChordPlaylistItem(com.sound.to.haptics.bitchord.data.smb.SmbConfig.BROWSE_ID, "SMB", null, "Music on a file share")
+                            BcShelfCard(title = library.name, subtitle = library.subtitle, thumbnailUrl = null, onClick = { actions.onOpenPlaylist(library) })
+                        }
                     }
                     items(browse.playlists, key = { "pl:" + it.id }) { playlist ->
                         BcShelfCard(title = playlist.name, subtitle = playlist.subtitle, thumbnailUrl = playlist.thumbnailUrl, onClick = { actions.onOpenPlaylist(playlist) })
@@ -413,6 +427,9 @@ fun BcSearchPage(
     onSearch: () -> Unit,
     onSuggestion: (String) -> Unit,
     onPlay: (List<BitChordSongItem>, Int) -> Unit,
+    onOpenBrowse: (com.sound.to.haptics.bitchord.data.model.BrowseItem) -> Unit,
+    onRecent: (com.sound.to.haptics.bitchord.RecentSearchItem) -> Unit,
+    onClearRecents: () -> Unit,
     onClose: () -> Unit,
 ) {
     BackHandler(onBack = onClose)
@@ -451,10 +468,39 @@ fun BcSearchPage(
         }
         Spacer(Modifier.height(8.dp))
         val results = browse.searchResults
+        val topArtist = browse.searchBrowse.firstOrNull { it.type == com.sound.to.haptics.bitchord.data.model.BrowseType.ARTIST }
+        val albums = browse.searchBrowse.filter { it.type == com.sound.to.haptics.bitchord.data.model.BrowseType.ALBUM }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomInset + 24.dp),
         ) {
+            if (browse.query.isBlank() && browse.recentSearches.isNotEmpty()) {
+                item(key = "recentHeader") {
+                    Row(Modifier.fillMaxWidth().padding(start = PAGE_GUTTER, end = PAGE_GUTTER, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Recently Searched", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
+                        Text("Clear", style = MaterialTheme.typography.bodyLarge, color = GlassAccentRed, modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onClearRecents).padding(6.dp))
+                    }
+                }
+                items(browse.recentSearches, key = { "recent:${it.id}" }) { recent ->
+                    if (recent.kind == "artist") {
+                        SearchArtistRow(recent.title, "Artist", recent.thumbnailUrl) { onRecent(recent) }
+                    } else {
+                        BcSongRow(
+                            title = recent.title,
+                            subtitle = if (recent.kind == "song") "Song · ${recent.subtitle}" else recent.subtitle,
+                            thumbnailUrl = recent.thumbnailUrl,
+                            isCurrent = recent.id == activeVideoId,
+                            isPlaying = isPlaying,
+                            onClick = { onRecent(recent) },
+                        )
+                    }
+                }
+            }
+            if (topArtist != null) {
+                item(key = "topArtist:${topArtist.browseId}") {
+                    SearchArtistRow(topArtist.title, topArtist.subtitle.ifBlank { "Artist" }, topArtist.thumbnailUrl, large = true) { onOpenBrowse(topArtist) }
+                }
+            }
             if (browse.query.isNotBlank() && results.isEmpty() && browse.searchSuggestions.isNotEmpty()) {
                 items(browse.searchSuggestions, key = { "sug:$it" }) { suggestion ->
                     Row(
@@ -484,13 +530,23 @@ fun BcSearchPage(
                     )
                 }
             }
+            if (albums.isNotEmpty()) {
+                item(key = "albumsHeader") { BcSectionHeader("Albums") }
+                item(key = "albums") {
+                    LazyRow(contentPadding = PaddingValues(horizontal = PAGE_GUTTER), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(albums, key = { "album:${it.browseId}" }) { album ->
+                            BcShelfCard(title = album.title, subtitle = album.subtitle, thumbnailUrl = album.thumbnailUrl, onClick = { onOpenBrowse(album) })
+                        }
+                    }
+                }
+            }
             if (browse.status == BrowseStatus.LOADING && results.isEmpty()) {
                 item(key = "loading") {
                     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                         com.sound.to.haptics.ui.apple.AppleSpinner(color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                     }
                 }
-            } else if (browse.query.isNotBlank() && results.isEmpty() && browse.searchSuggestions.isEmpty()) {
+            } else if (browse.query.isNotBlank() && results.isEmpty() && browse.searchBrowse.isEmpty() && browse.searchSuggestions.isEmpty()) {
                 item(key = "none") {
                     BcMessageState(
                         icon = BitChordIcons.Search,
@@ -500,6 +556,23 @@ fun BcSearchPage(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SearchArtistRow(name: String, subtitle: String, thumbnailUrl: String?, large: Boolean = false, onClick: () -> Unit) {
+    val size = if (large) 84.dp else 52.dp
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = PAGE_GUTTER, vertical = if (large) 12.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BcArtwork(url = thumbnailUrl, shape = CircleShape, modifier = Modifier.size(size))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, style = if (large) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(com.sound.to.haptics.ui.icons.SfIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
     }
 }
 
@@ -533,6 +606,9 @@ class BcCollectionActions(
     val onTogglePin: () -> Unit = {},
     val savedCount: (List<BitChordSongItem>) -> Int = { 0 },
     val onDeleteDownloads: (List<BitChordSongItem>) -> Unit = {},
+    val onDownloadAll: (List<BitChordSongItem>) -> Unit = {},
+    val downloading: Boolean = false,
+    val onCancelDownload: () -> Unit = {},
     val formatLabel: (String) -> String? = { null },
 )
 
@@ -857,6 +933,11 @@ fun BcCollectionPage(
         MenuRow("Add to queue", Icons.AutoMirrored.Rounded.QueueMusic, onClick = { moreOpen = false; actions.onAddToQueue(ordered) })
         MenuRow(if (pinned) "Unpin" else "Pin", BitChordIcons.Pin, onClick = { moreOpen = false; actions.onTogglePin() })
         val saved = remember(moreOpen, tracks) { actions.savedCount(tracks) }
+        if (actions.downloading) {
+            MenuRow("Cancel Download", androidx.compose.material.icons.Icons.Rounded.Close, onClick = { moreOpen = false; actions.onCancelDownload() })
+        } else if (saved < tracks.size) {
+            MenuRow("Download", com.sound.to.haptics.ui.icons.SfIcons.Download, onClick = { moreOpen = false; actions.onDownloadAll(tracks) })
+        }
         if (saved > 0) {
             MenuRow("Delete download", Icons.Rounded.DeleteOutline, onClick = { moreOpen = false; actions.onDeleteDownloads(tracks) })
         }

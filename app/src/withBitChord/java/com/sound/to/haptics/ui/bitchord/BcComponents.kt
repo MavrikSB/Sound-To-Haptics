@@ -79,34 +79,11 @@ val isBitChordDark: Boolean
     @Composable get() = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
 @Composable
-fun rememberTap(): () -> Unit {
-    val haptic = LocalHapticFeedback.current
-    val ambient = LocalAmbientInteraction.current
-    return remember(haptic, ambient) {
-        {
-            ambient()
-            if (!com.sound.to.haptics.settings.PlaybackActivity.isPlaying.value) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            }
-        }
-    }
-}
-
-@Composable
 fun Modifier.thumbnailBorder(shape: androidx.compose.ui.graphics.Shape): Modifier = border(
     0.5.dp,
     if (isBitChordDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f),
     shape,
 )
-
-fun artworkAt(url: String?, px: Int): String? {
-    if (url.isNullOrBlank()) return url
-    val sized = Regex("""=w\d+-h\d+""").replaceFirst(url, "=w$px-h$px")
-    if (sized != url) return sized
-    val s = Regex("""=s\d+""").replaceFirst(url, "=s$px")
-    if (s != url) return s
-    return url
-}
 
 @Composable
 fun BcArtwork(

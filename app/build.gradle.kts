@@ -17,8 +17,8 @@ android {
         applicationId = "com.sound.to.haptics"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "4.0"
+        versionCode = 6
+        versionName = "4.2"
 
         ndk {
             abiFilters += listOf(
@@ -61,6 +61,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            ndk { abiFilters += listOf("x86_64") }
+        }
         release {
             isMinifyEnabled = false
 
@@ -90,12 +93,10 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+            pickFirsts += setOf("META-INF/LICENSE.md", "META-INF/LICENSE.txt", "META-INF/NOTICE.md")
         }
     }
-}
-
-androidComponents {
-    beforeVariants(selector().withBuildType("debug")) { it.enable = false }
 }
 
 kotlin {
@@ -147,6 +148,7 @@ dependencies {
 
     implementation("com.google.android.material:material:1.12.0")
     implementation("io.coil-kt:coil-compose:2.6.0")
+    implementation("com.github.cosmictaserdev-creator.Jetpack_SF_Symbols:sfsymbols-android:1.1.1") { isTransitive = false }
     implementation("com.moizhassan.ffmpeg:ffmpeg-kit-16kb:6.1.1")
     implementation("io.hapticlabs:hapticlabsplayer:0.6.3")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
@@ -178,7 +180,12 @@ dependencies {
 
     "withBitChordImplementation"("androidx.collection:collection-ktx:1.4.5")
 
+    "withBitChordImplementation"("com.hierynomus:smbj:0.15.0")
+    "withBitChordImplementation"("io.github.dokar3:quickjs-kt-android:1.0.14")
+
     testImplementation("junit:junit:4.13.2")
+    "testWithBitChordImplementation"("com.squareup.okhttp3:mockwebserver:5.5.0")
+    "testWithBitChordImplementation"("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
 
     androidTestImplementation("androidx.test.ext:junit:1.1.5")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
@@ -194,7 +201,7 @@ val isMacHost = System.getProperty("os.name").startsWith("Mac")
 val rustWork = File(System.getProperty("user.home"), ".cargo-targets/sound-to-haptics")
 val rustCrate = rootProject.file("rust/sth-native")
 val rustJniLibs = layout.buildDirectory.dir("rustJniLibs")
-val rustAbis = mapOf("arm64-v8a" to "aarch64-linux-android")
+val rustAbis = mapOf("arm64-v8a" to "aarch64-linux-android", "x86_64" to "x86_64-linux-android")
 val rustLibName = "libsth_native.so"
 val hostRustLib = rustWork.resolve(
     "target/release/" + when {

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
@@ -202,6 +203,12 @@ fun MenuPopover(open: Boolean, anchor: Rect?, onDismiss: () -> Unit, content: @C
     if (!open && !shown) return
     InOverlay { com.sound.to.haptics.ui.apple.PlayerStyle {
         if (open) BackHandler(onBack = onDismiss)
+        var backdropReady by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            androidx.compose.runtime.withFrameNanos { }
+            androidx.compose.runtime.withFrameNanos { }
+            backdropReady = true
+        }
         var overlayOffset by remember { mutableStateOf(Offset.Zero) }
         val insets = WindowInsets.safeDrawing
         Layout(
@@ -237,7 +244,7 @@ fun MenuPopover(open: Boolean, anchor: Rect?, onDismiss: () -> Unit, content: @C
                 scrim.place(0, 0)
                 panel.placeWithLayer(x, y) {
                     val p = progress.value
-                    alpha = (p * 2.5f).coerceIn(0f, 1f)
+                    alpha = if (backdropReady) (p * 2.5f).coerceIn(0f, 1f) else 0f
                     transformOrigin = TransformOrigin(1f, if (hangsDown) 0f else 1f)
                     val scale = lerp(0.3f, 1f, p)
                     scaleX = scale
@@ -256,7 +263,6 @@ fun Modifier.anchorFor(onBounds: (Rect) -> Unit): Modifier = onGloballyPositione
 class SongMenuActions(
     val onToggleLike: () -> Unit,
     val onAddToPlaylist: () -> Unit,
-    val onStartRadio: () -> Unit,
     val onPlayNext: () -> Unit,
     val onAddToQueue: () -> Unit,
     val isSaved: () -> Boolean,
@@ -266,7 +272,6 @@ class SongMenuActions(
     val onOpenArtist: (id: String, name: String) -> Unit,
     val onSongInfo: () -> Unit,
     val onLyricsOffset: () -> Unit,
-    val onHaptics: () -> Unit,
     val signedIn: Boolean,
     val playerRows: Boolean = true,
 )
@@ -284,51 +289,47 @@ fun SongActionsMenu(song: BitChordSongItem, liked: Boolean, actions: SongMenuAct
         MenuPage.ROWS -> {
             MenuQuickActions {
                 MenuQuickAction(
-                    icon = if (liked) BitChordIcons.StarFilled else BitChordIcons.Star,
+                    icon = if (liked) com.sound.to.haptics.ui.icons.SfIcons.StarFill else com.sound.to.haptics.ui.icons.SfIcons.Star,
                     label = "Like",
-                    tint = if (liked) GlassAccentRed else null,
                     onClick = actions.onToggleLike,
                 )
             }
             if (actions.signedIn) {
                 MenuSeparator()
-                MenuRow("Add to playlist", Icons.AutoMirrored.Rounded.PlaylistAdd, onClick = { onClose(); actions.onAddToPlaylist() })
+                MenuRow("Add to playlist", com.sound.to.haptics.ui.icons.SfIcons.AddToPlaylist, onClick = { onClose(); actions.onAddToPlaylist() })
             }
             MenuSeparator()
-            MenuRow("Start radio", Icons.Rounded.Sensors, onClick = { onClose(); actions.onStartRadio() })
-            MenuRow("Play next", Icons.AutoMirrored.Rounded.PlaylistPlay, onClick = { onClose(); actions.onPlayNext() })
-            MenuRow("Add to queue", Icons.AutoMirrored.Rounded.QueueMusic, onClick = { onClose(); actions.onAddToQueue() })
+            MenuRow("Play next", com.sound.to.haptics.ui.icons.SfIcons.PlayNext, onClick = { onClose(); actions.onPlayNext() })
+            MenuRow("Add to queue", com.sound.to.haptics.ui.icons.SfIcons.PlayLast, onClick = { onClose(); actions.onAddToQueue() })
             if (saved) {
                 MenuRow(
-                    "Saved to this phone",
-                    Icons.Rounded.CheckCircleOutline,
+                    "Saved to Downloads",
+                    com.sound.to.haptics.ui.icons.SfIcons.Downloaded,
                     value = "Delete",
-                    valueColor = GlassAccentRed,
                     onClick = { actions.onDeleteSaved(); saved = false },
                 )
             }
             MenuSeparator()
             when (val l = links) {
                 LinksState.Loading -> {
-                    MenuRow("Open album", Icons.Rounded.Album, onClick = null, enabled = false) { MenuSpinner() }
-                    MenuRow("Open artist", Icons.Rounded.Mic, onClick = null, enabled = false) { MenuSpinner() }
+                    MenuRow("Open album", com.sound.to.haptics.ui.icons.SfIcons.Album, onClick = null, enabled = false) { MenuSpinner() }
+                    MenuRow("Open artist", com.sound.to.haptics.ui.icons.SfIcons.Artist, onClick = null, enabled = false) { MenuSpinner() }
                 }
                 is LinksState.Ready -> {
                     l.song.albumId?.let { id ->
-                        MenuRow("Open album", Icons.Rounded.Album, description = l.song.albumName, onClick = { onClose(); actions.onOpenAlbum(id, l.song.albumName ?: song.title) })
+                        MenuRow("Open album", com.sound.to.haptics.ui.icons.SfIcons.Album, description = l.song.albumName, onClick = { onClose(); actions.onOpenAlbum(id, l.song.albumName ?: song.title) })
                     }
                     l.song.artistId?.let { id ->
-                        MenuRow("Open artist", Icons.Rounded.Mic, description = song.artist.takeIf { it.isNotBlank() }, onClick = { onClose(); actions.onOpenArtist(id, song.artist) })
+                        MenuRow("Open artist", com.sound.to.haptics.ui.icons.SfIcons.Artist, description = song.artist.takeIf { it.isNotBlank() }, onClick = { onClose(); actions.onOpenArtist(id, song.artist) })
                     }
                 }
                 LinksState.None -> Unit
             }
             if (actions.playerRows) {
-                MenuRow("Song Info", Icons.Outlined.Info, onClick = { onClose(); actions.onSongInfo() })
+                MenuRow("Song Info", com.sound.to.haptics.ui.icons.SfIcons.Info, onClick = { onClose(); actions.onSongInfo() })
                 MenuSeparator()
-                MenuRow("Sleep timer", Icons.Rounded.Bedtime, value = sleepTimerStatus(), onClick = { page = MenuPage.SLEEP })
-                MenuRow("Lyrics offset", Icons.Rounded.Tune, onClick = { onClose(); actions.onLyricsOffset() })
-                MenuRow("Haptics", Icons.Rounded.Vibration, onClick = { onClose(); actions.onHaptics() })
+                MenuRow("Sleep timer", com.sound.to.haptics.ui.icons.SfIcons.SleepTimer, value = sleepTimerStatus(), onClick = { page = MenuPage.SLEEP })
+                MenuRow("Lyrics offset", com.sound.to.haptics.ui.icons.SfIcons.Sliders, onClick = { onClose(); actions.onLyricsOffset() })
             }
         }
     }
@@ -399,7 +400,7 @@ private fun CustomSleepTimerPage(onBack: () -> Unit, onStart: (Int) -> Unit) {
         }
         Spacer(Modifier.height(16.dp))
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(MenuInk.separator))
-        MenuRow("Start sleep timer", Icons.Rounded.Bedtime, onClick = { onStart(minutes) })
+        MenuRow("Start sleep timer", com.sound.to.haptics.ui.icons.SfIcons.SleepTimer, onClick = { onStart(minutes) })
     }
 }
 
@@ -553,5 +554,59 @@ fun LyricsOffsetSheet() {
             color = Color.White.copy(alpha = if (offsetMs == 0) 0.35f else 0.8f),
             modifier = Modifier.padding(top = 12.dp).clip(CircleShape).clickable(enabled = offsetMs != 0) { tap(); PlayerPrefs.setLyricsOffsetMs(0) }.padding(horizontal = 18.dp, vertical = 9.dp),
         )
+    }
+}
+
+@Composable
+fun HapticsSheet(sensitivity: Float, onSensitivity: (Float) -> Unit, ready: Boolean, applying: Boolean, onRebuild: () -> Unit) {
+    val settings by com.sound.to.haptics.settings.AppSettings.state.collectAsState()
+    val transient = settings.hapticEngine == com.sound.to.haptics.settings.HapticEngine.TRANSIENT
+    val tap = rememberTap()
+    val nudge = { v: Float -> tap(); onSensitivity(((v * 20).roundToInt() / 20f).coerceIn(0f, 1f)) }
+    val card = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.05f))
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Text("Haptics", style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(start = 4.dp))
+        Text(
+            when {
+                !transient -> "Smooth vibration that follows the whole song."
+                applying -> "Applying…"
+                !ready -> "This song's haptic track is still being prepared."
+                else -> "Taps, textures and vibrations played with the music."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f),
+            modifier = Modifier.padding(start = 4.dp, top = 3.dp, bottom = 14.dp),
+        )
+        Column(card.padding(horizontal = 12.dp, vertical = 14.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Intensity", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 21.sp, letterSpacing = (-0.3).sp), color = MenuInk.label, modifier = Modifier.weight(1f))
+                Text("${(sensitivity * 100).roundToInt()}%", fontSize = 15.sp, color = MenuInk.secondary)
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StepButton("−", enabled = sensitivity > 0f) { nudge(sensitivity - 0.05f) }
+                ThinSlider(value = sensitivity, onValueChange = { onSensitivity(it.coerceIn(0f, 1f)) }, idleHeight = 6.dp, activeHeight = 10.dp, modifier = Modifier.weight(1f))
+                StepButton("+", enabled = sensitivity < 1f) { nudge(sensitivity + 0.05f) }
+            }
+        }
+        if (transient) {
+            Spacer(Modifier.height(12.dp))
+            Column(card.padding(vertical = 4.dp)) {
+                com.sound.to.haptics.settings.HapticsMode.entries.forEachIndexed { i, mode ->
+                    if (i > 0) MenuSeparator()
+                    MenuRow(
+                        mode.label,
+                        if (settings.hapticsMode == mode) Icons.Rounded.Check else null,
+                        onClick = { tap(); com.sound.to.haptics.settings.AppSettings.setHapticsMode(mode) },
+                        description = mode.description,
+                        iconTint = GlassAccentRed,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Column(card.padding(vertical = 4.dp)) {
+            MenuRow("Rebuild Haptic Track", Icons.Rounded.Refresh, onClick = { tap(); onRebuild() })
+        }
     }
 }

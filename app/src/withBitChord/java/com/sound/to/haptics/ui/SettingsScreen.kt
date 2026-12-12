@@ -64,6 +64,8 @@ import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
@@ -72,6 +74,7 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Language
@@ -93,6 +96,8 @@ import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -120,8 +125,6 @@ import com.sound.to.haptics.BuildConfig
 import com.sound.to.haptics.bitchord.data.lyrics.bc.LyricsSource
 import com.sound.to.haptics.bitchord.data.lyrics.bc.TRANSLATION_LANGUAGES
 import com.sound.to.haptics.bitchord.data.lyrics.bc.translationLanguageName
-import com.sound.to.haptics.haptics.stems.HapticLayer
-import com.sound.to.haptics.haptics.stems.StemModel
 import com.sound.to.haptics.settings.AppSettings
 import com.sound.to.haptics.settings.AppSettingsState
 import com.sound.to.haptics.settings.AudioQuality
@@ -166,22 +169,21 @@ data class SettingsAccount(
 
 private enum class SettingsCategory(val title: String, val icon: ImageVector) {
     HAPTICS("Haptics", Icons.Rounded.Vibration),
-    DOWNLOADS("Downloads", Icons.Rounded.Download),
-    PLAYBACK("Playback", Icons.Rounded.PlayCircle),
-    CONTENT_PREFERENCES("Content Preferences", Icons.Rounded.Videocam),
-    APPEARANCE("Appearance", Icons.Rounded.Brush),
-    PERFORMANCE("Performance", Icons.Rounded.Speed),
-    STORAGE("Storage", Icons.Rounded.Storage),
-    YOUR_DATA("Backup and Restore", Icons.Rounded.Inventory2),
-    MISCELLANEOUS("Miscellaneous", Icons.Rounded.MoreHoriz),
-    LANGUAGE("Language", Icons.Rounded.Language),
+    DOWNLOADS("Downloads", com.sound.to.haptics.ui.icons.SfIcons.Download),
+    PLAYBACK("Playback", com.sound.to.haptics.ui.icons.SfIcons.PlayCircle),
+    CONTENT_PREFERENCES("Content Preferences", com.sound.to.haptics.ui.icons.SfIcons.Video),
+    APPEARANCE("Appearance", com.sound.to.haptics.ui.icons.SfIcons.Appearance),
+    PERFORMANCE("Performance", com.sound.to.haptics.ui.icons.SfIcons.Performance),
+    STORAGE("Storage", com.sound.to.haptics.ui.icons.SfIcons.Storage),
+    YOUR_DATA("Backup and Restore", com.sound.to.haptics.ui.icons.SfIcons.YourData),
+    MISCELLANEOUS("Miscellaneous", com.sound.to.haptics.ui.icons.SfIcons.Miscellaneous),
+    LANGUAGE("Language", com.sound.to.haptics.ui.icons.SfIcons.Language),
 }
 
 private sealed interface SettingsDialog {
     data object ClearCache : SettingsDialog
     data object ClearLibrary : SettingsDialog
     data object Reset : SettingsDialog
-    data object DeleteModel : SettingsDialog
     data object SignOut : SettingsDialog
     data object HighPerformance : SettingsDialog
     data object Import : SettingsDialog
@@ -201,8 +203,6 @@ fun SettingsScreen(
 ) {
     val settings by AppSettings.state.collectAsState()
     val context = LocalContext.current
-    val model by StemModel.state.collectAsState()
-    LaunchedEffect(Unit) { StemModel.refresh(context) }
     var routes by rememberSaveable { mutableStateOf(listOf<String>()) }
     var forward by remember { mutableStateOf(true) }
     fun open(route: String) { forward = true; routes = routes + route }
@@ -242,8 +242,6 @@ fun SettingsScreen(
             }
         },
         reset = { dialog = SettingsDialog.Reset },
-        deleteModel = { dialog = SettingsDialog.DeleteModel },
-        downloadModel = { StemModel.startDownload(context) },
         equalizer = {
             if (!openSystemEqualizer(context, audioSessionId())) {
                 Toast.makeText(context, "No system equalizer on this device", Toast.LENGTH_SHORT).show()
@@ -279,7 +277,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(20.dp))
                 }
                 SettingsPageTitle(
-                    category?.title ?: when (current) {
+                    category?.title ?: if (com.sound.to.haptics.ui.settings.isSourcesRoute(current)) com.sound.to.haptics.ui.settings.sourcesTitle(current.orEmpty()) else when (current) {
                         ROUTE_ACCOUNT -> "Account & integrations"
                         ROUTE_CHANNELS -> "Listen as"
                         ROUTE_LISTENBRAINZ -> "ListenBrainz"
@@ -300,7 +298,7 @@ fun SettingsScreen(
                     SearchField(query, { query = it }, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 4.dp))
                     val search = SettingsSearch(query)
                     if (search.active) {
-                        SettingsCategory.entries.forEach { CategoryContent(it, search, settings, model, actions, ::open) }
+                        SettingsCategory.entries.forEach { CategoryContent(it, search, settings, actions, ::open) }
                         if (!search.anyMatch) {
                             Text(
                                 "No settings match “${query.trim()}”",
@@ -321,8 +319,10 @@ fun SettingsScreen(
                     ListenBrainzPage(settings, onDone = { back() })
                 } else if (current == ROUTE_SIGNATURE_API) {
                     SignatureApiPage(settings, onDone = { back() })
+                } else if (com.sound.to.haptics.ui.settings.isSourcesRoute(current)) {
+                    com.sound.to.haptics.ui.settings.SourcesRoutePage(current, settings, onRoute = ::open, onDone = { back() })
                 } else if (category != null) {
-                    CategoryContent(category, SettingsSearch(""), settings, model, actions, ::open, firstTop = 0.dp)
+                    CategoryContent(category, SettingsSearch(""), settings, actions, ::open, firstTop = 0.dp)
                 } else {
                     SubPage(current, settings, onDone = { back() })
                 }
@@ -349,17 +349,9 @@ fun SettingsScreen(
         )
         SettingsDialog.Reset -> AppleAlert(
             title = "Reset Settings?",
-            message = "Appearance, haptics and playback go back to their defaults. Your songs and the AI model are kept.",
+            message = "Appearance, haptics and playback go back to their defaults. Your songs are kept.",
             confirmLabel = "Reset",
-            onConfirm = { AppSettings.resetToDefaults(); StemModel.refresh(context); dialog = null },
-            onDismiss = { dialog = null },
-        )
-        SettingsDialog.DeleteModel -> AppleAlert(
-            title = "Delete the AI Model?",
-            message = "Transient haptics need it, so the engine switches back to Continuous. Transient tracks you've built stay on this device; you can download the model again any time.",
-            confirmLabel = "Delete",
-            destructive = true,
-            onConfirm = { StemModel.delete(context); dialog = null },
+            onConfirm = { AppSettings.resetToDefaults(); dialog = null },
             onDismiss = { dialog = null },
         )
         SettingsDialog.SignOut -> AppleAlert(
@@ -393,8 +385,6 @@ private class SettingsActions(
     val clearLibrary: () -> Unit,
     val clearImages: () -> Unit,
     val reset: () -> Unit,
-    val deleteModel: () -> Unit,
-    val downloadModel: () -> Unit,
     val equalizer: () -> Unit,
     val highPerformance: (Boolean) -> Unit,
     val export: () -> Unit,
@@ -414,7 +404,7 @@ private fun MainPage(
     val context = LocalContext.current
     SettingsGroup {
         SettingsRow(
-            icon = Icons.Rounded.AccountCircle,
+            icon = com.sound.to.haptics.ui.icons.SfIcons.Person,
             iconContent = account.avatarUrl?.takeIf { account.signedIn }?.let { url ->
                 {
                     AsyncImage(
@@ -441,7 +431,7 @@ private fun MainPage(
     }
     SettingsGroup(header = "Audio quality") {
         SettingsRow(
-            icon = Icons.Rounded.Wifi,
+            icon = com.sound.to.haptics.ui.icons.SfIcons.Wifi,
             title = "On Wi-Fi",
             badge = "In use".takeIf { !metered },
             value = settings.audioQualityWifi.label,
@@ -449,7 +439,7 @@ private fun MainPage(
         )
         RowDivider()
         SettingsRow(
-            icon = Icons.Rounded.SignalCellularAlt,
+            icon = com.sound.to.haptics.ui.icons.SfIcons.SignalCellularAlt,
             title = "On mobile data",
             badge = "In use".takeIf { metered },
             value = settings.audioQualityMobile.label,
@@ -458,7 +448,7 @@ private fun MainPage(
         RowDivider()
         val atmosSupported = com.sound.to.haptics.bitchord.data.DeviceCodecs.playsDolbyAtmos
         SettingsRow(
-            icon = Icons.Rounded.SurroundSound,
+            iconContent = { Icon(androidx.compose.ui.res.painterResource(com.sound.to.haptics.R.drawable.ic_dolby_atmos), contentDescription = null, tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(ICON_SIZE)) },
             title = "Dolby Atmos",
             subtitle = if (atmosSupported) {
                 "Play the more immersive, surround version of a song when there is one."
@@ -470,6 +460,13 @@ private fun MainPage(
             trailing = {
                 com.sound.to.haptics.ui.apple.AppleSwitch(settings.dolbyAtmos && atmosSupported, AppSettings::setDolbyAtmos, enabled = atmosSupported)
             },
+        )
+        RowDivider()
+        SettingsRow(
+            icon = com.sound.to.haptics.ui.icons.SfIcons.Extension,
+            title = "Sources",
+            value = com.sound.to.haptics.ui.settings.sourcesSummary(),
+            onClick = { onRoute(com.sound.to.haptics.ui.settings.ROUTE_SOURCES) },
         )
     }
 
@@ -518,7 +515,6 @@ private fun CategoryContent(
     category: SettingsCategory,
     search: SettingsSearch,
     settings: AppSettingsState,
-    model: StemModel.State,
     actions: SettingsActions,
     onRoute: (String) -> Unit,
     firstTop: Dp = 26.dp,
@@ -526,7 +522,7 @@ private fun CategoryContent(
     fun header(name: String) = if (search.active) "${category.title} · $name" else name
     val main = if (search.active) category.title else null
     when (category) {
-        SettingsCategory.HAPTICS -> HapticsContent(search, settings, model, actions, firstTop, ::header, main)
+        SettingsCategory.HAPTICS -> HapticsContent(search, settings, firstTop, ::header, main)
 
         SettingsCategory.DOWNLOADS -> SearchableSettingsGroup(search, header = main, topSpacing = firstTop) {
             row("Download over Wi-Fi only", "wi-fi", "cellular", "mobile data") {
@@ -535,7 +531,7 @@ private fun CategoryContent(
                     (ctx.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager)?.isActiveNetworkMetered ?: false
                 }
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.Wifi,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Wifi,
                     title = "Download over Wi-Fi only",
                     subtitle = if (settings.wifiOnlyDownloads && metered) "Blocking: you're on mobile data" else "New songs are only downloaded and turned into haptics on Wi-Fi",
                     checked = settings.wifiOnlyDownloads,
@@ -544,7 +540,7 @@ private fun CategoryContent(
             }
             row("Download quality", "quality", "bitrate", "kbps") {
                 SettingsRow(
-                    icon = Icons.Rounded.HighQuality,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Download,
                     title = "Download quality",
                     value = AudioQuality.entries.getOrNull(settings.downloadQuality)?.label ?: "Same as streaming",
                     onClick = { onRoute(ROUTE_DOWNLOAD_QUALITY) },
@@ -552,7 +548,7 @@ private fun CategoryContent(
             }
             row("Download liked songs", "liked", "offline", "automatic") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.Favorite,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Heart,
                     title = "Download liked songs",
                     subtitle = "Downloads your Liked Music and builds its haptics in the background, so they play instantly",
                     checked = settings.downloadLikedSongs,
@@ -561,7 +557,7 @@ private fun CategoryContent(
             }
             row("Export compatible downloads", "music folder", "export") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.FileDownload,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.FileDownload,
                     title = "Export compatible downloads",
                     subtitle = if (settings.exportDownloads) "Music/Sound To Haptics" else "Saves each prepared song, haptics included, where other players can find it",
                     checked = settings.exportDownloads,
@@ -575,7 +571,7 @@ private fun CategoryContent(
                 val context = LocalContext.current
                 val available = remember { hasSystemEqualizer(context) }
                 SettingsRow(
-                    icon = Icons.Rounded.Equalizer,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Tune,
                     title = "Equalizer",
                     subtitle = if (available) "Tone and bands, from your phone's sound settings" else "No system equalizer on this device",
                     enabled = available,
@@ -584,7 +580,7 @@ private fun CategoryContent(
             }
             row("Loudness normalization", "volume", "level", "replaygain") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.GraphicEq,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.GraphicEq,
                     title = "Loudness normalization",
                     subtitle = "Levels every track to the same loudness",
                     checked = settings.loudnessNormalization,
@@ -602,7 +598,7 @@ private fun CategoryContent(
             }
             row("Crossfade", "fade", "transition", "blend") {
                 SliderRow(
-                    icon = Icons.Rounded.Tune,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Tune,
                     title = "Crossfade",
                     subtitle = "Fades each song in and out",
                     value = if (settings.crossfadeSeconds == 0) "Off" else "${settings.crossfadeSeconds} s",
@@ -612,7 +608,7 @@ private fun CategoryContent(
             }
             row("Skip silence", "gaps", "silence", "trim") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.FastForward,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Tune,
                     title = "Skip silence",
                     subtitle = "Trim gaps longer than a second",
                     checked = settings.skipSilence,
@@ -621,7 +617,7 @@ private fun CategoryContent(
             }
             row("Fade out before pausing", "sleep timer", "fade") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.Bedtime,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.SleepTimer,
                     title = "Fade out before pausing",
                     subtitle = "Gradually lowers volume over the last 30 seconds of a sleep timer",
                     checked = settings.sleepFadeOut,
@@ -630,7 +626,7 @@ private fun CategoryContent(
             }
             row("Spatial audio", "virtualizer", "surround", "immersive") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.SpatialAudioOff,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.SurroundSound,
                     title = "Spatial audio",
                     subtitle = "Widens stereo tracks for a more immersive feel",
                     checked = settings.spatialAudio,
@@ -639,7 +635,7 @@ private fun CategoryContent(
             }
             row("Keep screen on while playing", "screen", "awake") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.WbSunny,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Brightness,
                     title = "Keep screen on",
                     subtitle = "Stops the screen sleeping while a song plays",
                     checked = settings.keepScreenOnWhilePlaying,
@@ -670,7 +666,7 @@ private fun CategoryContent(
 
         SettingsCategory.APPEARANCE -> SearchableSettingsGroup(search, header = main, topSpacing = firstTop) {
             row("Theme", "dark mode", "light mode", "system") {
-                SettingsRow(icon = Icons.Rounded.Contrast, title = "Theme")
+                SettingsRow(icon = com.sound.to.haptics.ui.icons.SfIcons.Gradient, title = "Theme")
             }
             row("Theme", "dark mode", "light mode", "system", divided = false) {
                 AppleSegmented(
@@ -682,7 +678,7 @@ private fun CategoryContent(
             }
             row("Font", "typeface", "legacy") {
                 SettingsRow(
-                    icon = Icons.Rounded.TextFields,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Font,
                     title = "Font",
                     value = if (settings.appFontLegacy) "Legacy" else "Default",
                     onClick = { onRoute(ROUTE_FONT) },
@@ -690,7 +686,7 @@ private fun CategoryContent(
             }
             row("Reduce animation", "motion") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.MotionPhotosOff,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.MotionPhotosOff,
                     title = "Reduce animation",
                     subtitle = "Shorter, calmer animations across the app",
                     checked = settings.reduceMotion,
@@ -699,7 +695,7 @@ private fun CategoryContent(
             }
             row("Reduce dynamic blur", "blur", "performance") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.BlurOn,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.BlurOn,
                     title = "Reduce dynamic blur",
                     subtitle = "Swaps frosted glass for solid fills across the app",
                     checked = settings.reduceDynamicBlur,
@@ -708,7 +704,7 @@ private fun CategoryContent(
             }
             row("Disable blend effects", "blend", "blending", "colour", "color", "tint", "player", "menu") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.Palette,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Appearance,
                     title = "Disable blend effects",
                     subtitle = "Shows player icons and text in plain colours instead of letting the artwork show through them",
                     checked = settings.disableBlendEffects,
@@ -717,7 +713,7 @@ private fun CategoryContent(
             }
             row("Dynamic background", "background", "colour", "color", "gradient", "artwork", "ambient") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.Gradient,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Gradient,
                     title = "Dynamic background",
                     subtitle = "Colours from the last song you played drift slowly behind the Offline and BitChord home pages. Off keeps the background plain.",
                     checked = settings.dynamicBackground,
@@ -727,7 +723,7 @@ private fun CategoryContent(
             row("Liquid Glass", "glass", "blur", "standard") {
                 val supported = isLiquidGlassSupported()
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.AutoAwesome,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.AutoAwesome,
                     title = "Liquid Glass",
                     subtitle = if (supported) "Real refracting glass on the floating nav bar, buttons and popups. Android 12+ only, uses a heck ton of resources." else "Requires Android 12 or newer",
                     checked = settings.themeStyle == ThemeStyle.LIQUID_GLASS,
@@ -758,7 +754,7 @@ private fun CategoryContent(
             }
             row("Full-screen cover art", "artwork", "player") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.Fullscreen,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Fullscreen,
                     title = "Full-screen cover art",
                     subtitle = "Runs the cover to the edges of the player instead of a square sleeve",
                     checked = settings.fullBleedArtwork,
@@ -767,7 +763,7 @@ private fun CategoryContent(
             }
             row("Full-screen album/playlist cover", "artwork", "album", "playlist", "cover") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.Image,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Fullscreen,
                     title = "Full-screen album/playlist cover",
                     subtitle = "Runs album and playlist covers to the edges of the page instead of a framed sleeve",
                     checked = settings.fullBleedDetailArtwork,
@@ -776,7 +772,7 @@ private fun CategoryContent(
             }
             row("Player theme", "background", "player", "gradient", "simple", "blur") {
                 SettingsRow(
-                    icon = Icons.Rounded.Gradient,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Gradient,
                     title = "Player theme",
                     subtitle = when (settings.playerTheme) {
                         PlayerTheme.ARTWORK -> "The cover's own colours carry on below it"
@@ -794,7 +790,7 @@ private fun CategoryContent(
             }
             row("Show total duration", "time", "remaining", "length") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.Timer,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Clock,
                     title = "Show total duration",
                     subtitle = "Shows the song's full length instead of the time remaining",
                     checked = settings.showTotalDuration,
@@ -803,7 +799,7 @@ private fun CategoryContent(
             }
             row("Animated cover art", "canvas", "video", "motion") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.Movie,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Video,
                     title = "Animated cover art",
                     subtitle = "Plays the looping video some releases ship instead of a still sleeve",
                     checked = settings.animatedCover,
@@ -812,7 +808,7 @@ private fun CategoryContent(
             }
             row("Play animated cover over cellular", "canvas", "mobile data") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.SignalCellularAlt,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.SignalCellularAlt,
                     title = "Play animated cover over cellular",
                     subtitle = "Off, animated covers only load on Wi-Fi",
                     checked = settings.animatedCoverCellular,
@@ -822,7 +818,7 @@ private fun CategoryContent(
             }
             row("Artist signatures", "signature", "artist", "logo") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.Draw,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Draw,
                     title = "Artist signatures",
                     subtitle = "Shows the artist's handwritten signature on their page when there's no logo",
                     checked = settings.signatureApiEnabled,
@@ -832,7 +828,7 @@ private fun CategoryContent(
             if (settings.signatureApiEnabled) {
                 row("Signature API URL", "signature", "api", "url") {
                     SettingsRow(
-                        icon = Icons.Rounded.Link,
+                        icon = com.sound.to.haptics.ui.icons.SfIcons.Dns,
                         title = "Signature API URL",
                         subtitle = settings.signatureApiUrl.ifBlank { "Not configured, tap to set the API URL" },
                         onClick = { onRoute(ROUTE_SIGNATURE_API) },
@@ -841,7 +837,7 @@ private fun CategoryContent(
             }
             row("Hide lyrics", "lyrics line", "player") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.SubtitlesOff,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.VisibilityOff,
                     title = "Hide lyrics",
                     subtitle = "Hides the lyrics line on the main player screen",
                     checked = settings.hideLyricsStrip,
@@ -850,7 +846,7 @@ private fun CategoryContent(
             }
             row("Synced lyrics", "lyrics", "translation", "lrclib", "musixmatch") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.Lyrics,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Notes,
                     title = "Synced lyrics",
                     subtitle = "Lights up the words on the player as they're sung",
                     checked = settings.syncedLyrics,
@@ -870,7 +866,7 @@ private fun CategoryContent(
                 row("Lyrics sources", "lyrics", "lrclib", "musixmatch", "genius", "kugou") {
                     val on = LyricsSource.offered.filter { it.name !in settings.lyricsSourcesOff }
                     SettingsRow(
-                        icon = Icons.Rounded.Language,
+                        icon = com.sound.to.haptics.ui.icons.SfIcons.Language,
                         title = "Lyrics sources",
                         subtitle = when {
                             on.isEmpty() -> "None. Lyrics will not be fetched."
@@ -886,7 +882,7 @@ private fun CategoryContent(
         SettingsCategory.PERFORMANCE -> SearchableSettingsGroup(search, header = main, topSpacing = firstTop) {
             row("High performance mode", "frame rate", "refresh rate", "hz", "battery", "smooth") {
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.Speed,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Performance,
                     title = "High performance mode",
                     subtitle = if (settings.highPerformanceMode) {
                         "${settings.performanceRefreshRate.roundToInt().takeIf { it > 0 } ?: "Highest"}${if (settings.performanceRefreshRate > 0f) " Hz" else " refresh rate"} requested. Android may lower it when needed."
@@ -925,20 +921,20 @@ private fun CategoryContent(
             SearchableSettingsGroup(search, header = main, topSpacing = firstTop) {
                 row("Song cache limit", "cache", "storage", "size") {
                     SettingsRow(
-                        icon = Icons.Rounded.DataUsage,
+                        icon = com.sound.to.haptics.ui.icons.SfIcons.Cached,
                         title = "Song cache limit",
                         value = cacheLimitLabel(settings.songCacheLimitMb),
                         onClick = { onRoute(ROUTE_CACHE_LIMIT) },
                     )
                 }
                 row("Clear song cache", "cache", "free space", "haptic") {
-                    SettingsRow(icon = Icons.Rounded.Storage, title = "Clear song cache", subtitle = "Frees space used by downloaded songs and their haptics", onClick = actions.clearCache)
+                    SettingsRow(icon = com.sound.to.haptics.ui.icons.SfIcons.Storage, title = "Clear song cache", subtitle = "Frees space used by downloaded songs and their haptics", onClick = actions.clearCache)
                 }
                 row("Clear image cache", "cache", "artwork", "free space") {
-                    SettingsRow(icon = Icons.Rounded.Image, title = "Clear image cache", subtitle = "Frees space used by album artwork", onClick = actions.clearImages)
+                    SettingsRow(icon = com.sound.to.haptics.ui.icons.SfIcons.Fullscreen, title = "Clear image cache", subtitle = "Frees space used by album artwork", onClick = actions.clearImages)
                 }
                 row("Clear offline library", "library", "songs", "delete") {
-                    SettingsRow(icon = Icons.Rounded.GraphicEq, title = "Clear offline library", subtitle = "Removes every song converted in the Offline tab", onClick = actions.clearLibrary)
+                    SettingsRow(icon = com.sound.to.haptics.ui.icons.SfIcons.GraphicEq, title = "Clear offline library", subtitle = "Removes every song converted in the Offline tab", onClick = actions.clearLibrary)
                 }
             }
             SearchableSettingsGroup(search, header = header("Confirmations")) {
@@ -957,7 +953,7 @@ private fun CategoryContent(
         SettingsCategory.YOUR_DATA -> SearchableSettingsGroup(search, header = main, topSpacing = firstTop) {
             row("Export data", "backup") {
                 SettingsRow(
-                    icon = Icons.Rounded.FileUpload,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.FileUpload,
                     title = "Export data",
                     subtitle = actions.exportStatus ?: "Settings and player preferences, as one JSON file",
                     onClick = actions.export,
@@ -965,7 +961,7 @@ private fun CategoryContent(
             }
             row("Import data", "backup", "restore") {
                 SettingsRow(
-                    icon = Icons.Rounded.FileDownload,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.FileDownload,
                     title = "Import data",
                     subtitle = actions.importStatus ?: "Replaces the settings on this device",
                     onClick = actions.import,
@@ -1038,7 +1034,7 @@ private fun CategoryContent(
         SettingsCategory.LANGUAGE -> SearchableSettingsGroup(search, header = main, topSpacing = firstTop) {
             row("App language", "locale", "language", "region", "translate") {
                 SettingsRow(
-                    icon = Icons.Rounded.Language,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Language,
                     title = "App language",
                     value = appLanguageName(settings.appLanguage),
                     subtitle = "Sets the language and region of YouTube Music content",
@@ -1047,7 +1043,7 @@ private fun CategoryContent(
             }
             row("Translation language", "lyrics", "translate") {
                 SettingsRow(
-                    icon = Icons.Rounded.Translate,
+                    icon = com.sound.to.haptics.ui.icons.SfIcons.Translate,
                     title = "Translation language",
                     value = settings.translationLanguage.takeIf { it.isNotBlank() }?.let { translationLanguageName(it, Locale.getDefault()) },
                     subtitle = "Follows the app language".takeIf { settings.translationLanguage.isBlank() },
@@ -1062,27 +1058,19 @@ private fun CategoryContent(
 private fun HapticsContent(
     search: SettingsSearch,
     settings: AppSettingsState,
-    model: StemModel.State,
-    actions: SettingsActions,
     firstTop: Dp,
     header: (String) -> String,
     main: String?,
 ) {
-    val modelReady = model is StemModel.State.Ready
-    SearchableSettingsGroup(
-        search,
-        header = main,
-        footer = if (modelReady) settings.hapticEngine.description else "Transient needs the AI model below.",
-        topSpacing = firstTop,
-    ) {
+    var pcSheet by remember { mutableStateOf(false) }
+    var syncSheet by remember { mutableStateOf(false) }
+    SearchableSettingsGroup(search, header = main, footer = settings.hapticEngine.description, topSpacing = firstTop) {
         HapticEngine.entries.forEach { engine ->
-            row(engine.label, "engine", "haptic", if (engine == HapticEngine.TRANSIENT) "ai stems" else "smooth") {
-                val available = engine != HapticEngine.TRANSIENT || modelReady
+            row(engine.label, "engine", "haptic", if (engine == HapticEngine.TRANSIENT) "transient drums" else "smooth") {
                 SettingsRow(
-                    icon = if (engine == HapticEngine.TRANSIENT) Icons.Rounded.AutoAwesome else Icons.Rounded.Waves,
+                    icon = if (engine == HapticEngine.TRANSIENT) com.sound.to.haptics.ui.icons.SfIcons.AutoAwesome else com.sound.to.haptics.ui.icons.SfIcons.Waves,
                     title = engine.label,
                     subtitle = engine.description,
-                    enabled = available,
                     onClick = { AppSettings.setHapticEngine(engine) },
                     trailing = {
                         if (settings.hapticEngine == engine) {
@@ -1093,55 +1081,66 @@ private fun HapticsContent(
             }
         }
     }
-    SearchableSettingsGroup(
-        search,
-        header = header("AI Model"),
-        footer = when (model) {
-            is StemModel.State.Failed -> "The download failed: ${model.message}. Try again."
-            StemModel.State.Unsupported -> "This phone doesn't have enough memory to run the model."
-            else -> "Spleeter (Deezer) splits each song on this phone. Transient keeps only the drums and bass for the motor; the vocals and other instruments are thrown away."
-        },
-    ) {
-        val size = "${StemModel.SIZE_BYTES / 1_000_000} MB"
-        when (model) {
-            StemModel.State.Ready -> {
-                row("AI model", "spleeter", "installed") {
-                    SettingsRow(icon = Icons.Rounded.AutoAwesome, title = "Spleeter 4-Stem", value = "Installed · $size")
+    if (settings.hapticEngine == HapticEngine.TRANSIENT) {
+        val pc = settings.transientSource == com.sound.to.haptics.settings.TransientSource.PC
+        SearchableSettingsGroup(
+            search,
+            header = header("Transient Detection"),
+            footer = if (pc) "Songs are sent to your PC, split into stems by AI, and the haptic timeline comes back to this phone." else "Songs are analysed on this phone while they convert.",
+        ) {
+            com.sound.to.haptics.settings.TransientSource.entries.forEach { source ->
+                row(source.label, "transient", "detection", "pc", "device") {
+                    SettingsRow(
+                        icon = if (source == com.sound.to.haptics.settings.TransientSource.PC) Icons.Rounded.Computer else Icons.Rounded.PhoneAndroid,
+                        title = source.label,
+                        subtitle = source.description,
+                        onClick = { AppSettings.setTransientSource(source) },
+                        trailing = {
+                            if (settings.transientSource == source) {
+                                Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = GlassAccentRed, modifier = Modifier.size(20.dp))
+                            }
+                        },
+                    )
                 }
-                row("Delete AI model", "remove", "spleeter") { DestructiveRow("Delete AI Model", onClick = actions.deleteModel) }
             }
-            is StemModel.State.Downloading -> row("AI model", "download") { DownloadProgressRow(model.progress) }
-            StemModel.State.Unsupported -> row("AI model", "spleeter") {
-                SettingsRow(icon = Icons.Rounded.AutoAwesome, title = "Spleeter 4-Stem", value = "Not supported", enabled = false)
+            if (pc) {
+                row("PC", "computer", "pair", "connect") {
+                    SettingsRow(
+                        icon = Icons.Rounded.Link,
+                        title = "PC",
+                        value = settings.pcName.takeIf { settings.pcToken.isNotBlank() } ?: "Not connected",
+                        onClick = { pcSheet = true },
+                    )
+                }
             }
-            else -> row("Download AI model", "spleeter", "ai model") {
+        }
+        SearchableSettingsGroup(search, header = header("Sync"), footer = "Line up the vibration with what you hear, especially on Bluetooth.") {
+            row("Sync Calibration", "latency", "offset", "delay", "bluetooth") {
                 SettingsRow(
-                    icon = Icons.Rounded.AutoAwesome,
-                    title = "Download AI Model",
-                    subtitle = size,
-                    titleColor = GlassAccentRed,
-                    onClick = actions.downloadModel,
+                    icon = Icons.Rounded.Timer,
+                    title = "Sync Calibration",
+                    value = hapticOffsetLabel(settings.hapticOffsetMs),
+                    onClick = { syncSheet = true },
                 )
             }
         }
-    }
-    if (model is StemModel.State.Ready) {
         SearchableSettingsGroup(
             search,
-            header = header("Transient Layers"),
-            footer = "How much each layer drives the motor. Also in the player's Haptics menu.",
+            header = header("Haptics"),
+            footer = "Choose what you feel while a song plays. Also in the player's Haptics menu.",
         ) {
-            HapticLayer.entries.forEach { layer ->
-                row(layer.label, "transient", "layer") {
-                    val value = settings.transientMix[layer]
-                    SliderRow(
-                        icon = when (layer) {
-                            HapticLayer.DRUMS -> Icons.Rounded.Adjust
+            com.sound.to.haptics.settings.HapticsMode.entries.forEach { mode ->
+                row(mode.label, "transient", "mode", "vocals", "full") {
+                    SettingsRow(
+                        icon = if (mode == com.sound.to.haptics.settings.HapticsMode.VOCALS) Icons.Rounded.Mic else Icons.Rounded.GraphicEq,
+                        title = mode.label,
+                        subtitle = mode.description,
+                        onClick = { AppSettings.setHapticsMode(mode) },
+                        trailing = {
+                            if (settings.hapticsMode == mode) {
+                                Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = GlassAccentRed, modifier = Modifier.size(20.dp))
+                            }
                         },
-                        title = layer.label,
-                        value = if (value <= 0.01f) "Off" else "${(value * 100).roundToInt()}%",
-                        sliderValue = value,
-                        onSliderValue = { AppSettings.setTransientLayer(layer, it) },
                     )
                 }
             }
@@ -1156,12 +1155,14 @@ private fun HapticsContent(
             SliderRow(Icons.Rounded.Vibration, "Strength", "${(settings.hapticStrength * 100).roundToInt()}%", settings.hapticStrength, AppSettings::setHapticStrength)
         }
         row("Bass Emphasis", "bass") {
-            SliderRow(Icons.Rounded.GraphicEq, "Bass Emphasis", "${(settings.bassEmphasis * 100).roundToInt()}%", settings.bassEmphasis, AppSettings::setBassEmphasis)
+            SliderRow(com.sound.to.haptics.ui.icons.SfIcons.GraphicEq, "Bass Emphasis", "${(settings.bassEmphasis * 100).roundToInt()}%", settings.bassEmphasis, AppSettings::setBassEmphasis)
         }
         row("Signal Density", "density") {
-            SliderRow(Icons.Rounded.Tune, "Signal Density", "${(settings.hapticDensity * 100).roundToInt()}%", settings.hapticDensity, AppSettings::setHapticDensity)
+            SliderRow(com.sound.to.haptics.ui.icons.SfIcons.Tune, "Signal Density", "${(settings.hapticDensity * 100).roundToInt()}%", settings.hapticDensity, AppSettings::setHapticDensity)
         }
     }
+    PcConnectSheet(pcSheet, onDismiss = { pcSheet = false }, onConnected = { pcSheet = false })
+    SyncCalibrationSheet(syncSheet, onDismiss = { syncSheet = false })
 }
 
 private const val ROUTE_ACCOUNT = "account"
@@ -1198,7 +1199,7 @@ private fun AccountPage(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(58.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.AccountCircle, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(36.dp))
+                Icon(com.sound.to.haptics.ui.icons.SfIcons.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(36.dp))
                 if (account.signedIn && account.avatarUrl != null) {
                     AsyncImage(model = account.avatarUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().clip(CircleShape))
                 }
@@ -1225,7 +1226,7 @@ private fun AccountPage(
         if (account.signedIn) {
             RowDivider()
             SettingsRow(
-                icon = Icons.Rounded.SwitchAccount,
+                icon = com.sound.to.haptics.ui.icons.SfIcons.SwitchAccount,
                 title = "Listen as",
                 subtitle = channelName ?: account.name ?: "Your default YouTube profile",
                 onClick = { onOpen(ROUTE_CHANNELS) },
@@ -1237,7 +1238,7 @@ private fun AccountPage(
     val connected = settings.listenBrainzEnabled && settings.listenBrainzToken.isNotBlank()
     SettingsGroup(header = "Scrobbling", footer = "Scrobble your listens to ListenBrainz.") {
         SettingsRow(
-            icon = Icons.Rounded.Cloud,
+            icon = com.sound.to.haptics.ui.icons.SfIcons.Cloud,
             title = "ListenBrainz",
             subtitle = if (connected) "Connected" else "Enter a token to enable",
             onClick = { onOpen(ROUTE_LISTENBRAINZ) },
@@ -1263,7 +1264,7 @@ private fun AccountPage(
     if (connected) {
         SettingsGroup(header = "Scrobble timing") {
             SliderRow(
-                icon = Icons.Rounded.Timer,
+                icon = com.sound.to.haptics.ui.icons.SfIcons.Clock,
                 title = "Minimum song duration",
                 subtitle = "Shorter songs are never scrobbled",
                 value = "${settings.scrobbleMinSeconds} s",
@@ -1272,7 +1273,7 @@ private fun AccountPage(
             )
             RowDivider()
             SliderRow(
-                icon = Icons.Rounded.Percent,
+                icon = com.sound.to.haptics.ui.icons.SfIcons.Tune,
                 title = "Scrobble delay",
                 subtitle = "How much of a song to hear before it counts",
                 value = "${settings.scrobbleDelayPercent}%",
@@ -1281,7 +1282,7 @@ private fun AccountPage(
             )
             RowDivider()
             SliderRow(
-                icon = Icons.Rounded.HourglassBottom,
+                icon = com.sound.to.haptics.ui.icons.SfIcons.Clock,
                 title = "Maximum delay",
                 subtitle = "A long song counts after this, whatever the percentage",
                 value = "${settings.scrobbleMaxDelaySeconds / 60}:${"%02d".format(java.util.Locale.ROOT, settings.scrobbleMaxDelaySeconds % 60)}",
@@ -1358,7 +1359,7 @@ private fun ListenBrainzPage(settings: AppSettingsState, onDone: () -> Unit) {
         }
         RowDivider()
         SettingsRow(
-            icon = Icons.Rounded.Cloud,
+            icon = com.sound.to.haptics.ui.icons.SfIcons.Cloud,
             title = when {
                 checking -> "Checking…"
                 user != null -> "Signed in as $user"
@@ -1448,20 +1449,37 @@ private fun SubPage(route: String, settings: AppSettingsState, onDone: () -> Uni
             onDone()
         }
         ROUTE_LYRICS_SOURCES -> SettingsGroup(
-            footer = "Sources are raced in this order. The first word-synced answer wins, then the first line-synced one.",
+            footer = "Lyrics are looked up in this order. The first source with timed lyrics wins; if it has none, the next one is tried until one is found. Use the arrows to change the priority.",
             topSpacing = 0.dp,
         ) {
-            LyricsSource.offered.forEachIndexed { index, source ->
+            val order = com.sound.to.haptics.bitchord.data.lyrics.LyricsRepository.priority(settings.lyricsSourceOrder)
+            fun move(from: Int, to: Int) {
+                val next = order.toMutableList().apply { add(to, removeAt(from)) }
+                AppSettings.setLyricsSourceOrder(next.map { it.name })
+            }
+            order.forEachIndexed { index, source ->
                 if (index > 0) RowDivider()
                 val on = source.name !in settings.lyricsSourcesOff
-                SettingsSwitchRow(
-                    title = source.label,
-                    subtitle = source.detail,
-                    checked = on,
-                    onCheckedChange = { enable ->
-                        AppSettings.setLyricsSourcesOff(if (enable) settings.lyricsSourcesOff - source.name else settings.lyricsSourcesOff + source.name)
-                    },
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        SettingsSwitchRow(
+                            title = "${index + 1}. ${source.label}",
+                            subtitle = source.detail,
+                            checked = on,
+                            onCheckedChange = { enable ->
+                                AppSettings.setLyricsSourcesOff(if (enable) settings.lyricsSourcesOff - source.name else settings.lyricsSourcesOff + source.name)
+                            },
+                        )
+                    }
+                    Column(Modifier.padding(end = 8.dp)) {
+                        androidx.compose.material3.IconButton(onClick = { move(index, index - 1) }, enabled = index > 0, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Move ${source.label} up")
+                        }
+                        androidx.compose.material3.IconButton(onClick = { move(index, index + 1) }, enabled = index < order.lastIndex, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Move ${source.label} down")
+                        }
+                    }
+                }
             }
         }
         ROUTE_APP_LANGUAGE -> {
@@ -1495,20 +1513,6 @@ private fun SubPage(route: String, settings: AppSettingsState, onDone: () -> Uni
                 AppSettings.setTranslationLanguage(code)
                 onDone()
             }
-        }
-    }
-}
-
-@Composable
-private fun DownloadProgressRow(progress: Float) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = ROW_INSET, vertical = 14.dp)) {
-        Row {
-            Text("Downloading…", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
-            Text("${(progress * 100).toInt()}%", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Spacer(Modifier.height(10.dp))
-        Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.15f))) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).clip(CircleShape).background(GlassAccentRed))
         }
     }
 }
@@ -1573,7 +1577,7 @@ private fun AppIconPicker() {
     val context = LocalContext.current
     var selected by remember { mutableStateOf(AppIcon.current(context)) }
     Column {
-        SettingsRow(icon = Icons.Rounded.Apps, title = "App icon")
+        SettingsRow(icon = com.sound.to.haptics.ui.icons.SfIcons.Apps, title = "App icon")
         Row(
             Modifier
                 .fillMaxWidth()
@@ -1641,7 +1645,7 @@ private fun SignatureApiPage(settings: AppSettingsState, onDone: () -> Unit) {
         }
         RowDivider()
         SettingsRow(
-            icon = Icons.Rounded.Cloud,
+            icon = com.sound.to.haptics.ui.icons.SfIcons.Cloud,
             title = when {
                 url.isBlank() -> "No URL yet"
                 !com.sound.to.haptics.bitchord.data.ArtistSignatureRepository.isValidBaseUrl(url) -> "The URL must start with http:// or https://"

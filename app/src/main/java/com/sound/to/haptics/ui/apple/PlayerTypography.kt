@@ -3,49 +3,81 @@ package com.sound.to.haptics.ui.apple
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.sound.to.haptics.R
+import com.sound.to.haptics.settings.AppSettings
 
 val PlayerFontFamily = FontFamily(
-    Font(R.font.inter_regular, FontWeight.W400),
-    Font(R.font.inter_regular, FontWeight.W500),
-    Font(R.font.inter_medium, FontWeight.W600),
-    Font(R.font.inter_semibold, FontWeight.W700),
-    Font(R.font.inter_bold, FontWeight.W800),
-    Font(R.font.inter_extrabold, FontWeight.W900),
+    Font(R.font.sf_pro_display_regular, FontWeight.W400),
+    Font(R.font.sf_pro_display_regular, FontWeight.W500),
+    Font(R.font.sf_pro_display_medium, FontWeight.W600),
+    Font(R.font.sf_pro_display_semibold, FontWeight.W700),
+    Font(R.font.sf_pro_display_bold, FontWeight.W800),
 )
 
-private fun style(weight: Int, size: Float, tracking: Float) =
-    TextStyle(fontFamily = PlayerFontFamily, fontWeight = FontWeight(weight), fontSize = size.sp, letterSpacing = tracking.sp)
-
-private val PlayerScale = Typography(
-    displayLarge = style(800, 34f, -0.5f),
-    displayMedium = style(800, 30f, -0.4f),
-    displaySmall = style(700, 24f, -0.3f),
-    headlineLarge = style(800, 30f, -0.4f),
-    headlineMedium = style(700, 22f, -0.25f),
-    headlineSmall = style(700, 20f, -0.2f),
-    titleLarge = style(700, 20f, -0.2f),
-    titleMedium = style(600, 16f, 0.05f),
-    titleSmall = style(600, 14f, 0.1f),
-    bodyLarge = style(400, 16f, 0.2f),
-    bodyMedium = style(400, 14f, 0.3f),
-    bodySmall = style(400, 12f, 0.3f),
-    labelLarge = style(600, 14f, 0.1f),
-    labelMedium = style(600, 12f, 0.25f),
-    labelSmall = style(600, 11f, 0.3f),
+private val LegacyFontFamily = FontFamily(
+    Font(R.font.sf_pro_display_regular, FontWeight.W400),
+    Font(R.font.sf_pro_display_medium, FontWeight.W500),
+    Font(R.font.sf_pro_display_semibold, FontWeight.W600),
+    Font(R.font.sf_pro_display_bold, FontWeight.W700),
+    Font(R.font.sf_pro_display_heavy, FontWeight.W800),
 )
+
+private val DefaultScale = Typography(
+    displayLarge = TextStyle(fontWeight = FontWeight.W800, fontSize = 34.sp, letterSpacing = (-0.5).sp),
+    headlineLarge = TextStyle(fontWeight = FontWeight.W800, fontSize = 30.sp, letterSpacing = (-0.4).sp),
+    headlineMedium = TextStyle(fontWeight = FontWeight.W700, fontSize = 22.sp, letterSpacing = (-0.25).sp),
+    titleLarge = TextStyle(fontWeight = FontWeight.W700, fontSize = 20.sp, letterSpacing = (-0.2).sp),
+    titleMedium = TextStyle(fontWeight = FontWeight.W600, fontSize = 16.sp, letterSpacing = 0.05.sp),
+    bodyLarge = TextStyle(fontWeight = FontWeight.W400, fontSize = 16.sp, letterSpacing = 0.2.sp),
+    bodyMedium = TextStyle(fontWeight = FontWeight.W400, fontSize = 14.sp, letterSpacing = 0.3.sp),
+    labelMedium = TextStyle(fontWeight = FontWeight.W600, fontSize = 12.sp, letterSpacing = 0.25.sp),
+    labelSmall = TextStyle(fontWeight = FontWeight.W600, fontSize = 11.sp, letterSpacing = 0.3.sp),
+).withFamily(PlayerFontFamily)
+
+private val LegacyScale = Typography(
+    displayLarge = TextStyle(fontWeight = FontWeight.W800, fontSize = 34.sp, letterSpacing = (-0.8).sp),
+    headlineLarge = TextStyle(fontWeight = FontWeight.W800, fontSize = 30.sp, letterSpacing = (-0.7).sp),
+    headlineMedium = TextStyle(fontWeight = FontWeight.W700, fontSize = 22.sp, letterSpacing = (-0.4).sp),
+    titleLarge = TextStyle(fontWeight = FontWeight.W700, fontSize = 20.sp, letterSpacing = (-0.3).sp),
+    titleMedium = TextStyle(fontWeight = FontWeight.W600, fontSize = 16.sp, letterSpacing = (-0.2).sp),
+    bodyLarge = TextStyle(fontWeight = FontWeight.W400, fontSize = 16.sp),
+    bodyMedium = TextStyle(fontWeight = FontWeight.W400, fontSize = 14.sp),
+    labelMedium = TextStyle(fontWeight = FontWeight.W600, fontSize = 12.sp),
+    labelSmall = TextStyle(fontWeight = FontWeight.W600, fontSize = 11.sp),
+).withFamily(LegacyFontFamily)
+
+private fun Typography.withFamily(family: FontFamily) = Typography(
+    displayLarge = displayLarge.copy(fontFamily = family),
+    displayMedium = displayMedium.copy(fontFamily = family),
+    displaySmall = displaySmall.copy(fontFamily = family),
+    headlineLarge = headlineLarge.copy(fontFamily = family),
+    headlineMedium = headlineMedium.copy(fontFamily = family),
+    headlineSmall = headlineSmall.copy(fontFamily = family),
+    titleLarge = titleLarge.copy(fontFamily = family),
+    titleMedium = titleMedium.copy(fontFamily = family),
+    titleSmall = titleSmall.copy(fontFamily = family),
+    bodyLarge = bodyLarge.copy(fontFamily = family),
+    bodyMedium = bodyMedium.copy(fontFamily = family),
+    bodySmall = bodySmall.copy(fontFamily = family),
+    labelLarge = labelLarge.copy(fontFamily = family),
+    labelMedium = labelMedium.copy(fontFamily = family),
+    labelSmall = labelSmall.copy(fontFamily = family),
+)
+
+fun appTypography(legacy: Boolean): Typography = if (legacy) LegacyScale else DefaultScale
 
 @Composable
 fun PlayerTypography(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = MaterialTheme.colorScheme,
         shapes = MaterialTheme.shapes,
-        typography = PlayerScale,
+        typography = appTypography(AppSettings.state.collectAsState().value.appFontLegacy),
         content = content,
     )
 }

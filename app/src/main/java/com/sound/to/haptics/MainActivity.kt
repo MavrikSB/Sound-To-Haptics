@@ -84,6 +84,9 @@ class MainActivity : ComponentActivity() {
                     ) {
                         RootScreen()
                         com.sound.to.haptics.update.UpdatePrompt()
+                        if (!com.sound.to.haptics.settings.AppSettings.state.collectAsState().value.onboarded) {
+                            com.sound.to.haptics.ui.onboarding.OnboardingScreen(onDone = com.sound.to.haptics.settings.AppSettings::setOnboarded)
+                        }
                     }
                 }
             }

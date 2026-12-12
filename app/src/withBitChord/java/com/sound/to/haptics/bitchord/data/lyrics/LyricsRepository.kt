@@ -53,7 +53,12 @@ class LyricsRepository(context: Context) {
 
         val settings = com.sound.to.haptics.settings.AppSettings.state.value
         val off = BcSource.offered.filter { it.name in settings.lyricsSourcesOff }.toSet()
-        val found = BcLyrics.lyrics(videoId, title, artist, durationMs, sources = BcSource.offered.toSet() - off, prioritizeSyllableSync = true)
+        val found = BcLyrics.lyrics(
+            videoId, title, artist, durationMs,
+            sources = BcSource.offered.toSet() - off,
+            order = priority(settings.lyricsSourceOrder),
+            prioritizeSyllableSync = settings.lyricsSourceOrder.isEmpty(),
+        )
         val lyrics = found?.let { toLyrics(videoId, it) }
         if (lyrics == null) {
             synchronized(misses) { misses += videoId }
@@ -77,7 +82,7 @@ class LyricsRepository(context: Context) {
     private fun toLyrics(videoId: String, result: BcLyrics.Result): Lyrics? {
         val synced = result.lines.any { it.timeMs > 0 }
         val lines = (if (synced) result.lines.withInstrumentalGaps() else result.lines)
-            .map { LyricLine(it.timeMs, it.text, it.takeIf { line -> line.isWordSynced }) }
+            .map { LyricLine(it.timeMs, it.text, it.takeIf { line -> line.isWordSynced || line.background != null }) }
             .let { if (synced) it.sortedBy(LyricLine::timeMs).withBreaks() else it.filter { l -> l.text.isNotBlank() } }
         if (lines.none { it.text.isNotBlank() }) return null
         return Lyrics(videoId, lines, synced, result.source.label)
@@ -93,7 +98,7 @@ class LyricsRepository(context: Context) {
                     .map { LyricLine(it.timeMs, it.text, it.takeIf { line -> line.isWordSynced }) }
                     .sortedBy(LyricLine::timeMs)
                     .withBreaks()
-            }.getOrNull()?.takeIf { lines -> lines.any { it.timed != null } }
+            }.getOrNull()?.takeIf { lines -> lines.any { it.timed?.isWordSynced == true } }
         } else {
             null
         }
@@ -128,6 +133,9 @@ class LyricsRepository(context: Context) {
         private const val TAG = "BitChordLyrics"
         private const val MIN_SYNCED_LINES = 4
         val SOURCES: List<String> = BcSource.offered.map { it.label }
+
+        fun priority(saved: List<String>): List<BcSource> =
+            BcSource.ordered(saved.mapNotNull { name -> BcSource.entries.firstOrNull { it.name == name } })
 
         private val WORD_TAG = Regex("""<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>""")
         private val LRC_TAG = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")

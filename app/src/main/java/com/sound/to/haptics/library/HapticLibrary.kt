@@ -122,6 +122,7 @@ class HapticLibrary(context: Context) {
         song.transientFile.delete()
         song.coverFile.delete()
         com.sound.to.haptics.haptics.stems.TransientTrack.delete(song.file)
+        com.sound.to.haptics.haptics.timeline.TimelineStore.delete(song.file)
         return deletedAudio
     }
 

@@ -73,10 +73,6 @@ fun SettingsScreen(
     var showClearCacheDialog by remember { mutableStateOf(false) }
     var showClearLibraryDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
-    var showDeleteModelDialog by remember { mutableStateOf(false) }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val model by com.sound.to.haptics.haptics.stems.StemModel.state.collectAsState()
-    androidx.compose.runtime.LaunchedEffect(Unit) { com.sound.to.haptics.haptics.stems.StemModel.refresh(context) }
     val back = { page = SettingsPage.ROOT }
     if (page != SettingsPage.ROOT) BackHandler(onBack = back)
 
@@ -150,22 +146,13 @@ fun SettingsScreen(
                         AppleDivider()
                         AppleSliderRow("Density", "${(settings.hapticDensity * 100).toInt()}%", settings.hapticDensity, AppSettings::setHapticDensity, icon = Icons.Rounded.Waves)
                     }
-                    val modelReady = model is com.sound.to.haptics.haptics.stems.StemModel.State.Ready
-                    AppleGroup(
-                        header = "Engine",
-                        footer = if (modelReady) settings.hapticEngine.description else "Transient needs the AI model. Download it below.",
-                    ) {
+                    AppleGroup(header = "Engine", footer = settings.hapticEngine.description) {
                         HapticEngine.entries.forEachIndexed { i, engine ->
                             if (i > 0) AppleDivider(inset = 16.dp)
-                            AppleCheckRow(
-                                engine.label,
-                                settings.hapticEngine == engine,
-                                onClick = { AppSettings.setHapticEngine(engine) },
-                                enabled = engine != HapticEngine.TRANSIENT || modelReady,
-                            )
+                            AppleCheckRow(engine.label, settings.hapticEngine == engine, onClick = { AppSettings.setHapticEngine(engine) })
                         }
                     }
-                    AiModelGroup(model, onDelete = { showDeleteModelDialog = true })
+                    if (settings.hapticEngine == HapticEngine.TRANSIENT) TransientSettingsGroups(settings)
                 }
 
                 SettingsPage.PLAYBACK -> SettingsColumn {
@@ -220,16 +207,6 @@ fun SettingsScreen(
             onDismiss = { showClearLibraryDialog = false },
         )
     }
-    if (showDeleteModelDialog) {
-        AppleAlert(
-            title = "Delete the AI Model?",
-            message = "Transient haptics need it, so the engine switches back to Continuous. Transient tracks you've built stay on this device; you can download the model again any time.",
-            confirmLabel = "Delete",
-            destructive = true,
-            onConfirm = { com.sound.to.haptics.haptics.stems.StemModel.delete(context); showDeleteModelDialog = false },
-            onDismiss = { showDeleteModelDialog = false },
-        )
-    }
     if (showResetDialog) {
         AppleAlert(
             title = "Reset Settings?",
@@ -250,51 +227,4 @@ private fun SettingsColumn(content: @Composable ColumnScope.() -> Unit) {
             .padding(bottom = LocalBottomChromeInset.current + 24.dp),
         content = content,
     )
-}
-
-@Composable
-private fun AiModelGroup(model: com.sound.to.haptics.haptics.stems.StemModel.State, onDelete: () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val size = "${com.sound.to.haptics.haptics.stems.StemModel.SIZE_BYTES / 1_000_000} MB"
-    val footer = when (model) {
-        is com.sound.to.haptics.haptics.stems.StemModel.State.Failed -> "The download failed: ${model.message}. Try again."
-        com.sound.to.haptics.haptics.stems.StemModel.State.Unsupported -> "This phone doesn't have enough memory to run the AI model, go back to Continuous mode or close some backround apps."
-        else -> "Spleeter (Made by Deezer) finds each song's drums and bass on the selected song using stem splitting algorithms, then runs locally on this phone, so Transient can feel them apart."
-    }
-    AppleGroup(header = "AI Model", footer = footer) {
-        when (model) {
-            com.sound.to.haptics.haptics.stems.StemModel.State.Ready -> {
-                AppleRow("Spleeter 4-Stem", icon = androidx.compose.material.icons.Icons.Rounded.AutoAwesome, value = "Installed · $size")
-                AppleDivider()
-                AppleRow("Delete AI Model", destructive = true, onClick = onDelete)
-            }
-            is com.sound.to.haptics.haptics.stems.StemModel.State.Downloading -> {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    androidx.compose.foundation.layout.Row {
-                        Text("Downloading…", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
-                        Text("${(model.progress * 100).toInt()}%", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    androidx.compose.foundation.layout.Box(
-                        Modifier.fillMaxWidth().height(6.dp)
-                            .then(Modifier.background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.15f), androidx.compose.foundation.shape.CircleShape)),
-                    ) {
-                        androidx.compose.foundation.layout.Box(
-                            Modifier.fillMaxWidth(model.progress.coerceIn(0f, 1f)).height(6.dp)
-                                .background(com.sound.to.haptics.ui.theme.GlassAccentRed, androidx.compose.foundation.shape.CircleShape),
-                        )
-                    }
-                }
-            }
-            com.sound.to.haptics.haptics.stems.StemModel.State.Unsupported ->
-                AppleRow("Spleeter 4-Stem", icon = androidx.compose.material.icons.Icons.Rounded.AutoAwesome, value = "Not supported", enabled = false)
-            else -> AppleRow(
-                "Download AI Model",
-                icon = androidx.compose.material.icons.Icons.Rounded.AutoAwesome,
-                subtitle = size,
-                accent = true,
-                onClick = { com.sound.to.haptics.haptics.stems.StemModel.startDownload(context) },
-            )
-        }
-    }
 }
