@@ -31,7 +31,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.sound.to.haptics.ui.apple.AppleSlider
+import com.sound.to.haptics.ui.apple.SettingsSlider
 import com.sound.to.haptics.ui.apple.AppleSwitch
 import com.sound.to.haptics.ui.theme.GlassAccentRed
 import java.util.Locale
@@ -248,7 +248,7 @@ internal fun SliderRow(
             Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.height(10.dp))
-        AppleSlider(sliderValue, onSliderValue, Modifier.padding(start = ICON_SIZE + ICON_GAP))
+        SettingsSlider(sliderValue, onSliderValue, Modifier.padding(start = ICON_SIZE + ICON_GAP))
     }
 }
 

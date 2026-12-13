@@ -37,6 +37,10 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -50,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -291,6 +296,37 @@ fun AppleSlider(
 }
 
 @Composable
+fun SettingsSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+) {
+    if (LocalLiquidGlass.current) {
+        AppleSlider(value, onValueChange, modifier, valueRange)
+        return
+    }
+    val context = LocalContext.current
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val scheme = when {
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> MaterialTheme.colorScheme
+        dark -> dynamicDarkColorScheme(context)
+        else -> dynamicLightColorScheme(context)
+    }
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.fillMaxWidth(),
+        valueRange = valueRange,
+        colors = SliderDefaults.colors(
+            thumbColor = scheme.primary,
+            activeTrackColor = scheme.primary,
+            inactiveTrackColor = scheme.secondaryContainer,
+        ),
+    )
+}
+
+@Composable
 fun AppleSliderRow(
     title: String,
     valueText: String,
@@ -318,7 +354,7 @@ fun AppleSliderRow(
             )
         }
         Spacer(Modifier.height(10.dp))
-        AppleSlider(value, onValueChange, Modifier.padding(start = if (icon != null) ROW_ICON + ROW_ICON_GAP else 0.dp))
+        SettingsSlider(value, onValueChange, Modifier.padding(start = if (icon != null) ROW_ICON + ROW_ICON_GAP else 0.dp), valueRange)
     }
 }
 
