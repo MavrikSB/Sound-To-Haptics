@@ -1,5 +1,6 @@
 package com.sound.to.haptics.ui
 
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.ui.draw.drawWithContent
@@ -104,7 +105,7 @@ private fun rememberIsOnline(): Boolean {
     return online
 }
 
-private enum class BcPage { WELCOME, HOME, SEARCH, ARTIST, COLLECTION }
+private enum class BcPage { WELCOME, HOME, SEARCH, LIBRARY, LIBRARY_SHELF, ARTIST, COLLECTION }
 
 @Composable
 fun BitChordScreen(viewModel: BitChordViewModel) {
@@ -118,6 +119,8 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
     val likes by viewModel.likedOverrides.collectAsState()
     val pinned by viewModel.pinned.collectAsState()
     val downloadingPlaylist by viewModel.downloadingPlaylist.collectAsState()
+    val videoCuts by viewModel.videoCuts.collectAsState()
+    val versionMissing by viewModel.versionMissing.collectAsState()
     val context = LocalContext.current
     val lyricsRepository = remember { LyricsRepository(context) }
     val online = rememberIsOnline()
@@ -128,8 +131,12 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
 
     var playerOpen by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var libraryOpen by rememberSaveable { mutableStateOf(false) }
+    var libraryShelf by rememberSaveable { mutableStateOf<String?>(null) }
     var showSignOut by remember { mutableStateOf(false) }
     var menuSong by remember { mutableStateOf<BitChordSongItem?>(null) }
+    var pageMenuPlaylist by remember { mutableStateOf<BitChordSongItem?>(null) }
+    var pageMenuArtists by remember { mutableStateOf<Pair<BitChordSongItem, List<com.sound.to.haptics.bitchord.data.model.ArtistRef>>?>(null) }
 
     LaunchedEffect(Unit) { viewModel.onScreenVisible() }
     LaunchedEffect(signedIn) {
@@ -183,23 +190,43 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
         val pageBackdrop = rememberLayerBackdrop()
         val sheet = com.sound.to.haptics.ui.motion.rememberPlayerSheetState()
         val homeTopFade = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        val libraryTopFade = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        val libraryActions = com.sound.to.haptics.ui.bitchord.BcLibraryActions(
+            onBack = { if (libraryShelf != null) libraryShelf = null else libraryOpen = false },
+            onOpen = viewModel::openLibraryItem,
+            onShowAll = { libraryShelf = it },
+            onOpenServer = viewModel::openPlaylist,
+            onTogglePin = viewModel::togglePin,
+            onCreate = viewModel::createPlaylist,
+            onRetry = viewModel::retryLibrary,
+        )
         val page = when {
             !signedIn -> BcPage.WELCOME
             browse.selectedArtist != null && (browse.artistOnTop || browse.selectedCollection == null) -> BcPage.ARTIST
             browse.selectedCollection != null -> BcPage.COLLECTION
             searchOpen -> BcPage.SEARCH
+            libraryShelf != null -> BcPage.LIBRARY_SHELF
+            libraryOpen -> BcPage.LIBRARY
             else -> BcPage.HOME
         }
 
+        val collapsible = showMini && nowItem != null && !playerShown
+        LaunchedEffect(collapsible) { if (!collapsible) AppChrome.navInline = false }
+        DisposableEffect(Unit) { onDispose { AppChrome.navInline = false } }
+        val collapseThreshold = with(androidx.compose.ui.platform.LocalDensity.current) { 50.dp.toPx() }
+        val collapseOnScroll = remember(collapsible, collapseThreshold) { navCollapseConnection(collapsible, collapseThreshold) }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
-                com.sound.to.haptics.ui.AmbientBackground(level = if (page == BcPage.HOME) 1f else 0f, modifier = Modifier.layerBackdrop(pageBackdrop))
+            Box(Modifier.fillMaxSize().layerBackdrop(backdrop).nestedScroll(collapseOnScroll)) {
+                Box(Modifier.fillMaxSize().layerBackdrop(pageBackdrop)) {
+                    com.sound.to.haptics.ui.AmbientBackground(level = if (page == BcPage.HOME) 1f else 0f)
+                    com.sound.to.haptics.ui.SnowBackground()
+                }
                 CompositionLocalProvider(LocalGlassRenderer provides remember(pageBackdrop) { LiquidGlassRenderer(pageBackdrop) }) {
                 AnimatedContent(
                     targetState = page,
                     transitionSpec = {
                         val forward = targetState.ordinal > initialState.ordinal
-                        if (targetState >= BcPage.ARTIST || initialState >= BcPage.ARTIST) {
+                        if (targetState >= BcPage.LIBRARY || initialState >= BcPage.LIBRARY) {
                             (slideInHorizontally(tween(320)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(240))) togetherWith
                                 (slideOutHorizontally(tween(320)) { if (forward) -it / 4 else it / 4 } + fadeOut(tween(200)))
                         } else {
@@ -234,14 +261,36 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                                     viewModel.openHomeTile(tile)
                                     if (tile.videoId != null) playerOpen = true
                                 },
+                                onChristmas = viewModel::playChristmas,
                                 onRetry = viewModel::retryLibrary,
                                 onRetryPlayback = viewModel::retryPlayback,
                                 onPlayFrom = { items, index, from -> viewModel.playItems(items, index, from); playerOpen = true },
                                 onTopPick = { pick, label -> viewModel.openTopPick(pick, label); if (pick.browseId == null || pick.kind != com.sound.to.haptics.bitchord.data.model.TopPickKind.LATEST_RELEASE) playerOpen = true },
                                 onMood = { mood, label -> viewModel.playMood(mood, label); playerOpen = true },
                                 onTrackMenu = { menuSong = it },
+                                onOpenPlaylists = { libraryShelf = com.sound.to.haptics.bitchord.data.YtMusicRepository.PLAYLISTS_SHELF },
+                                onChip = viewModel::selectHomeChip,
                             ),
                         )
+                        BcPage.LIBRARY -> com.sound.to.haptics.ui.bitchord.BcLibraryPage(
+                            shelves = browse.libraryShelves,
+                            loading = browse.status == com.sound.to.haptics.bitchord.BrowseStatus.LOADING,
+                            error = browse.error,
+                            pinned = pinned,
+                            bottomInset = pageInset,
+                            actions = libraryActions,
+                            topFade = libraryTopFade,
+                        )
+                        BcPage.LIBRARY_SHELF -> libraryShelf?.let { title ->
+                            com.sound.to.haptics.ui.bitchord.BcLibraryShelfPage(
+                                shelf = browse.libraryShelves.firstOrNull { it.title == title }
+                                    ?: com.sound.to.haptics.bitchord.data.model.HomeShelf(title, emptyList()),
+                                pinned = pinned,
+                                bottomInset = pageInset,
+                                actions = libraryActions,
+                                topFade = libraryTopFade,
+                            )
+                        }
                         BcPage.SEARCH -> BcSearchPage(
                             browse = browse,
                             activeVideoId = nowItem?.videoId,
@@ -334,7 +383,7 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
             } else if (blurPrefs.progressiveBlur && !blurPrefs.reduceDynamicBlur && com.sound.to.haptics.ui.liquid.isLiquidGlassSupported()) {
                 com.sound.to.haptics.ui.bitchord.BcTopFadeBlur(
                     backdrop = backdrop,
-                    alpha = { if (page == BcPage.HOME) homeTopFade.floatValue else 1f },
+                    alpha = { if (page == BcPage.HOME) homeTopFade.floatValue else if (page == BcPage.LIBRARY || page == BcPage.LIBRARY_SHELF) libraryTopFade.floatValue else 1f },
                 )
             } else if (blurPrefs.progressiveBlur && !blurPrefs.reduceDynamicBlur) {
             androidx.compose.foundation.layout.Spacer(
@@ -361,6 +410,7 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                     com.sound.to.haptics.ui.bitchord.BcHomeTopButtons(
                         accountName = connection.accountName,
                         accountAvatar = connection.accountAvatar,
+                        onLibrary = { libraryOpen = true },
                         onSearch = { viewModel.loadRecentSearches(); searchOpen = true },
                         onAccount = { showSignOut = true },
                     )
@@ -368,13 +418,28 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
             }
 
             CompositionLocalProvider(LocalGlassRenderer provides remember(backdrop) { LiquidGlassRenderer(backdrop) }, com.sound.to.haptics.ui.motion.LocalPlayerSheet provides sheet) {
+                val reduceMotion = AppSettings.state.collectAsState().value.reduceMotion
+                val inline = AppChrome.navInline && shellInset > 0.dp
+                val fold by androidx.compose.animation.core.animateFloatAsState(
+                    if (inline) 1f else 0f,
+                    if (reduceMotion) androidx.compose.animation.core.snap() else spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "miniFold",
+                )
+                val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val gutter = com.sound.to.haptics.ui.components.GLASS_TAB_BAR_GUTTER
+                val inlineStart = com.sound.to.haptics.ui.components.GLASS_TAB_INLINE_GUTTER + com.sound.to.haptics.ui.components.GLASS_TAB_INLINE_SIZE + com.sound.to.haptics.ui.components.GLASS_TAB_INLINE_SPACING
+                val inlineBottom = navInset + com.sound.to.haptics.ui.components.GLASS_TAB_BAR_LIFT + com.sound.to.haptics.ui.components.GLASS_TAB_INLINE_LIFT
                 AnimatedVisibility(
                     visible = showMini && nowItem != null,
                     enter = slideInVertically(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(),
                     exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(180)),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(start = com.sound.to.haptics.ui.components.GLASS_TAB_BAR_GUTTER, end = com.sound.to.haptics.ui.components.GLASS_TAB_BAR_GUTTER, bottom = shellInset + 8.dp),
+                        .padding(
+                            start = androidx.compose.ui.unit.lerp(gutter, inlineStart, fold),
+                            end = androidx.compose.ui.unit.lerp(gutter, com.sound.to.haptics.ui.components.GLASS_TAB_INLINE_GUTTER, fold),
+                            bottom = androidx.compose.ui.unit.lerp(shellInset + 8.dp, inlineBottom, fold),
+                        ),
                 ) {
                     if (nowItem != null) {
                         BcMiniPlayer(
@@ -386,6 +451,8 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                             onOpen = { playerOpen = true },
                             onPlayPause = viewModel::togglePlayPause,
                             onNext = viewModel::skipNext,
+                            inline = inline,
+                            modifier = Modifier.height(androidx.compose.ui.unit.lerp(54.dp, com.sound.to.haptics.ui.components.GLASS_TAB_INLINE_SIZE, fold)),
                         )
                     }
                 }
@@ -483,7 +550,26 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                                 playingFile = { viewModel.playingFile },
                                 sourceFormat = { connection.currentItem?.videoId?.let(viewModel::formatLabel) },
                                 signedIn = connection.isSignedIn,
+                                queueIndex = viewModel::currentQueueIndex,
+                                onToggleDislike = { item?.videoId?.let(viewModel::toggleDislike) },
+                                onStartRadio = viewModel::startRadio,
+                                onDownload = viewModel::downloadSong,
+                                isDownloading = { it == downloadingPlaylist },
+                                onCancelDownload = viewModel::cancelDownloadAll,
+                                onCopyLog = viewModel::copyTrackLog,
+                                onClearQueue = viewModel::clearUserQueue,
+                                onQueueToUser = viewModel::queueToUser,
+                                onRemoveQueueItems = viewModel::removeQueueItems,
+                                queueSongs = viewModel::queueSongs,
+                                onDownloadSongs = { songs -> viewModel.downloadAll("queue", "Queue", songs) },
+                                isVideo = item != null && viewModel.isVideoTrack(item.videoId),
+                                videoPicture = item != null && item.videoId in videoCuts,
+                                versionMissing = item != null && item.videoId in versionMissing,
+                                onToggleVersion = item?.videoId?.takeUnless(com.sound.to.haptics.bitchord.data.remote.MusicServers::isRemoteTrack)?.let { { viewModel.toggleVideoVersion() } },
+                                levels = viewModel::trackLevels,
+                                routed = viewModel::routedOutput,
                             ),
+                            disliked = item != null && likes[item.videoId] == LikeStatus.DISLIKE,
                             autoplayTracks = browse.autoplayTracks,
                             shuffle = browse.shuffle,
                             repeatMode = browse.repeatMode,
@@ -508,7 +594,7 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                     liked = likes[song.videoId] == com.sound.to.haptics.bitchord.data.model.LikeStatus.LIKE,
                     actions = com.sound.to.haptics.ui.bitchord.SongMenuActions(
                         onToggleLike = { viewModel.toggleLike(song.videoId) },
-                        onAddToPlaylist = {},
+                        onAddToPlaylist = { pageMenuPlaylist = song; viewModel.loadPlaylists() },
                         onPlayNext = { viewModel.playNext(song) },
                         onAddToQueue = { viewModel.addToQueue(song) },
                         isSaved = { viewModel.isSaved(song.videoId) },
@@ -516,14 +602,33 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                         links = { viewModel.trackLinks(song.videoId) },
                         onOpenAlbum = { id, name -> viewModel.openBrowse(id, name, song.thumbnailUrl) },
                         onOpenArtist = { id, name -> viewModel.openBrowse(id, name, null) },
-                        onSongInfo = {},
+                        onCancelDownload = viewModel::cancelDownloadAll,
+                        onPickArtist = { pageMenuArtists = song to it },
                         onLyricsOffset = {},
-                        signedIn = false,
+                        signedIn = signedIn,
                         playerRows = false,
+                        disliked = likes[song.videoId] == com.sound.to.haptics.bitchord.data.model.LikeStatus.DISLIKE,
+                        onToggleDislike = { viewModel.toggleDislike(song.videoId) },
+                        onStartRadio = { viewModel.startRadio(song); playerOpen = true },
+                        onDownload = { viewModel.downloadSong(song) },
+                        downloading = { downloadingPlaylist == song.videoId },
                     ),
                     onClose = { menuSong = null },
                 )
             }
+        }
+        com.sound.to.haptics.ui.apple.AppleSheet(visible = pageMenuPlaylist != null, onDismiss = { pageMenuPlaylist = null }) {
+            pageMenuPlaylist?.let { song ->
+                com.sound.to.haptics.ui.bitchord.AddToPlaylistSheet(song, browse.playlists) { p -> pageMenuPlaylist = null; viewModel.addToPlaylist(p, song) }
+            }
+        }
+        pageMenuArtists?.let { (song, artists) ->
+            com.sound.to.haptics.ui.bitchord.ArtistPickerDialog(
+                song = com.sound.to.haptics.bitchord.data.model.Song(song.videoId, song.title, song.artist, song.thumbnailUrl),
+                artists = artists,
+                onPick = { artist -> pageMenuArtists = null; artist.browseId?.let { viewModel.openBrowse(it, artist.name, null) } },
+                onDismiss = { pageMenuArtists = null },
+            )
         }
 
         if (showSignOut) {
@@ -537,5 +642,24 @@ private fun BitChordScreenContent(viewModel: BitChordViewModel) {
                 onDismiss = { showSignOut = false },
             )
         }
+    }
+}
+
+private fun navCollapseConnection(enabled: Boolean, threshold: Float) = object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+    private var travel = 0f
+
+    override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+        if (!enabled) return androidx.compose.ui.geometry.Offset.Zero
+        val delta = available.y
+        if ((travel > 0f && delta < 0f) || (travel < 0f && delta > 0f)) travel = 0f
+        travel += delta
+        if (travel <= -threshold && !AppChrome.navInline) {
+            AppChrome.navInline = true
+            travel = 0f
+        } else if (travel >= threshold && AppChrome.navInline) {
+            AppChrome.navInline = false
+            travel = 0f
+        }
+        return androidx.compose.ui.geometry.Offset.Zero
     }
 }

@@ -3,6 +3,12 @@ package com.sound.to.haptics.bitchord.data.sources
 import android.content.Context
 import android.content.SharedPreferences
 import com.sound.to.haptics.bitchord.auth.EncryptedPrefs
+import com.sound.to.haptics.bitchord.data.Http
+import com.sound.to.haptics.bitchord.data.proxy.ProxyConfig
+import com.sound.to.haptics.bitchord.data.proxy.ProxyRouter
+import com.sound.to.haptics.bitchord.data.proxy.ProxySettings
+import com.sound.to.haptics.bitchord.data.proxy.SourceProxy
+import com.sound.to.haptics.bitchord.data.proxy.SourceRoute
 import com.sound.to.haptics.bitchord.data.TrackLog
 import com.sound.to.haptics.bitchord.data.sources.addon.AddonClient
 import com.sound.to.haptics.bitchord.data.sources.addon.AddonException
@@ -29,6 +35,7 @@ data class SourceConfig(
     val qualityOptions: List<AddonQualityOption> = emptyList(),
     val pickedQuality: String? = null,
     val bitchordAuth: Boolean? = null,
+    val proxy: SourceProxy = SourceProxy(),
 ) {
     val activeQuality: AddonQualityOption?
         get() = qualityOptions.firstOrNull { it.value == pickedQuality } ?: qualityOptions.firstOrNull()
@@ -65,6 +72,8 @@ object SourceRegistry {
     @Synchronized
     fun init(context: Context) {
         if (prefs != null) return
+        runCatching { ProxySettings.init(context) }
+            .onFailure { TrackLog.w(TAG, "proxy settings unreadable: ${it.message}") }
         val opened = EncryptedPrefs.open(context, "bitchord_sources", "bitchord_sources_plain")
         prefs = opened
         val stored = opened.getString(KEY_SOURCES, null)?.let(::decodeStored) ?: emptyList()
@@ -134,7 +143,11 @@ object SourceRegistry {
         }
 
     private fun SourceConfig.tidied(): SourceConfig =
-        if (kind == SourceKind.ADDON) copy(baseUrl = AddonClient.normalizeBase(baseUrl)) else this
+        if (kind == SourceKind.ADDON) {
+            copy(baseUrl = AddonClient.normalizeBase(baseUrl), proxy = proxy.normalized())
+        } else {
+            copy(proxy = proxy.normalized())
+        }
 
     fun remove(configId: String) {
         val target = config(configId) ?: return
@@ -161,6 +174,19 @@ object SourceRegistry {
     @Synchronized
     private fun publish(next: List<SourceConfig>, persist: Boolean = true) {
         configs.value = next
+        val proxyRoutes = next
+            .filter { it.kind.isUserAdded && it.baseUrl.isNotBlank() }
+            .mapNotNull { config ->
+                ProxyRouter.hostOf(config.baseUrl)?.let { host ->
+                    SourceRoute(
+                        sourceId = config.id,
+                        host = host,
+                        mode = config.proxy.mode,
+                        config = config.proxy.customConfig() ?: ProxyConfig(),
+                    )
+                }
+            }
+        if (ProxyRouter.setSourceRoutes(proxyRoutes)) Http.evictConnections()
         val previous = instances
         instances = next.mapNotNull { config ->
             val existing = previous[config.id]?.takeIf { it.configuredBy(config) }

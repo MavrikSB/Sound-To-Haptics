@@ -132,9 +132,8 @@ object TransientTrack {
         fun v(x: Float) = "%.3f".format(Locale.US, x.coerceIn(0f, 1f))
         fun steep(hz: Int) = List(4) { "lowpass=f=$hz" }.joinToString(",")
         if (shaping == TransientShaping.CONTINUOUS) {
-            val s = com.sound.to.haptics.settings.AppSettings.state.value
             return "${input}pan=stereo|c0=${v(mix.drums)}*c0|c1=0*c1[ts_m];" +
-                HapticAudioShaping.filterChain(strength, s.bassEmphasis, s.hapticDensity, "[ts_m]", output)
+                HapticAudioShaping.filterChain(strength, 0.7f, 0.6f, "[ts_m]", output)
         }
         return "${input}pan=mono|c0=c0,highpass=f=28,${steep(150)}," +
             "acompressor=threshold=0.03:ratio=2:attack=1:release=70:knee=6:makeup=6," +

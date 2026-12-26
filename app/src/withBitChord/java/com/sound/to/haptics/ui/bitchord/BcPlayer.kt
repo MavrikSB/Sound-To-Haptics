@@ -56,6 +56,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -67,7 +68,6 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -110,7 +110,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.draw.clipToBounds
+import com.sound.to.haptics.ui.eggBlur
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.draw.alpha
@@ -163,11 +166,11 @@ import kotlin.math.abs
 import androidx.compose.ui.layout.layout
 import kotlin.math.roundToInt
 
-private val PLAYER_GUTTER = 30.dp
+internal val PLAYER_GUTTER = 30.dp
 private val LYRIC_SLOT_HEIGHT = 32.dp
 private val VOLUME_ROW_HEIGHT = 32.dp
 private val THUMB_SIZE = 54.dp
-private const val ARTWORK_PAUSE_SHRINK_SCALE = 0.88f
+internal const val ARTWORK_PAUSE_SHRINK_SCALE = 0.88f
 private val LYRIC_EASING = CubicBezierEasing(0.41f, 0f, 0.12f, 0.99f)
 private val LINE_FALLOFF_ALPHA = floatArrayOf(1f, 0.74f, 0.6f, 0.48f, 0.4f, 0.34f)
 private val LINE_FALLOFF_BLUR = arrayOf(0.dp, 1.dp, 1.dp, 1.7.dp, 2.4.dp, 2.4.dp)
@@ -207,12 +210,30 @@ class BcPlayerActions(
     val playingFile: () -> java.io.File? = { null },
     val sourceFormat: () -> String? = { null },
     val signedIn: Boolean = false,
+    val queueIndex: () -> Int = { -1 },
+    val onToggleDislike: () -> Unit = {},
+    val onStartRadio: (BitChordSongItem) -> Unit = {},
+    val onDownload: (BitChordSongItem) -> Unit = {},
+    val isDownloading: (String) -> Boolean = { false },
+    val onCopyLog: (BitChordSongItem) -> Unit = {},
+    val onClearQueue: () -> Unit = {},
+    val onQueueToUser: (Int, Boolean) -> Boolean = { _, _ -> false },
+    val onRemoveQueueItems: (List<Int>) -> Unit = {},
+    val queueSongs: (List<Int>) -> List<BitChordSongItem> = { emptyList() },
+    val onDownloadSongs: (List<BitChordSongItem>) -> Unit = {},
+    val onCancelDownload: () -> Unit = {},
+    val isVideo: Boolean = false,
+    val videoPicture: Boolean = false,
+    val versionMissing: Boolean = false,
+    val onToggleVersion: (() -> Unit)? = null,
+    val levels: () -> com.sound.to.haptics.bitchord.data.TrackLevels? = { null },
+    val routed: () -> android.media.AudioDeviceInfo? = { null },
 )
 
 enum class PlayerPane { MAIN, LYRICS, QUEUE }
 
 @Composable
-private fun rememberSmoothPosition(positionMs: Long, isPlaying: Boolean): () -> Long {
+internal fun rememberSmoothPosition(positionMs: Long, isPlaying: Boolean): () -> Long {
     var anchorPos by remember { mutableLongStateOf(positionMs) }
     var anchorAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -291,15 +312,21 @@ fun BcNowPlaying(
     autoplay: Boolean = true,
     playlists: List<com.sound.to.haptics.bitchord.BitChordPlaylistItem> = emptyList(),
     accountName: String? = null,
+    disliked: Boolean = false,
 ) {
     BackHandler(onBack = actions.onClose)
     var pane by remember { mutableStateOf(PlayerPane.MAIN) }
+    val landscape = rememberLandscapeColumns()
+    val sideways = landscape != null
     var showHaptics by remember { mutableStateOf(false) }
     var showOutput by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var menuAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var showPlaylists by remember { mutableStateOf(false) }
-    var showInfo by remember { mutableStateOf(false) }
+    var playlistSongs by remember { mutableStateOf<List<BitChordSongItem>>(emptyList()) }
+    var queueControlsOpen by remember { mutableStateOf(true) }
+    LaunchedEffect(pane) { queueControlsOpen = true }
+    var artistChoices by remember(item?.videoId) { mutableStateOf<List<com.sound.to.haptics.bitchord.data.model.ArtistRef>?>(null) }
     var showOffset by remember { mutableStateOf(false) }
     var showPipeline by remember { mutableStateOf(false) }
     var showProviders by remember { mutableStateOf(false) }
@@ -307,12 +334,12 @@ fun BcNowPlaying(
     val moreAnchor = Modifier.anchorFor { if (controlsShown) menuAnchor = it }
     var picked by remember(item?.videoId) { mutableStateOf<Set<Int>?>(null) }
     var shareRequest by remember { mutableStateOf<LyricsShareRequest?>(null) }
+    var shareSubLines by remember(item?.videoId) { mutableStateOf<List<String>?>(null) }
     val onPick: (Int) -> Unit = { index ->
         val now = picked
         picked = when {
             now == null -> setOf(index)
             index in now -> now - index
-            now.size >= LYRICS_SHARE_MAX_LINES -> now
             else -> now + index
         }
         if (picked != null) pane = PlayerPane.LYRICS
@@ -342,9 +369,10 @@ fun BcNowPlaying(
     val waveFade by remember { derivedStateOf { (waveLevel.floatValue / 0.12f).coerceIn(0f, 1f) } }
     val sheetForMotion = com.sound.to.haptics.ui.motion.LocalPlayerSheet.current
     val sheetCollapsed by remember(sheetForMotion) { derivedStateOf { sheetForMotion != null && sheetForMotion.progress < 0.05f } }
+    var videoShown by remember(item?.videoId) { mutableStateOf(false) }
     var motionShown by remember(item?.videoId) { mutableStateOf(false) }
     var motionFrame by remember(item?.videoId) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
-    val motionActive = motionShown && pane == PlayerPane.MAIN && picked == null && !waveOn
+    val motionActive = motionShown && pane == PlayerPane.MAIN && picked == null && !waveOn && !sideways
     var poke by remember { mutableIntStateOf(0) }
     LaunchedEffect(motionActive, controlsShown, poke, menuOpen, showHaptics, showOutput) {
         if (!motionActive) {
@@ -364,13 +392,15 @@ fun BcNowPlaying(
     val seekToLyric: (Long) -> Unit = { lyricPlayback.seeks++; actions.onSeek((it - lyricsOffset).coerceAtLeast(0L)) }
     var lyricsControlsOpen by remember { mutableStateOf(true) }
     LaunchedEffect(pane) { if (pane == PlayerPane.LYRICS) lyricsControlsOpen = true }
-    LaunchedEffect(pane, lyricsControlsOpen, picked) {
-        if (pane == PlayerPane.LYRICS && lyricsControlsOpen && picked == null) {
+    val karaokePreparing = com.sound.to.haptics.haptics.karaoke.Karaoke.enabled.collectAsState().value &&
+        com.sound.to.haptics.haptics.karaoke.Karaoke.status.collectAsState().value == com.sound.to.haptics.haptics.karaoke.KaraokeStatus.Preparing
+    LaunchedEffect(pane, lyricsControlsOpen, picked, com.sound.to.haptics.ui.bitchord.lyrics.KaraokeTouches.count, karaokePreparing) {
+        if (pane == PlayerPane.LYRICS && lyricsControlsOpen && picked == null && !karaokePreparing) {
             kotlinx.coroutines.delay(LYRICS_CONTROLS_IDLE_MS)
             lyricsControlsOpen = false
         }
     }
-    val playerChromeShown = pane != PlayerPane.LYRICS || lyricsControlsOpen || picked != null
+    val playerChromeShown = (pane != PlayerPane.LYRICS || lyricsControlsOpen || picked != null) && (pane != PlayerPane.QUEUE || queueControlsOpen)
     val providerStates = remember(item?.videoId) { androidx.compose.runtime.mutableStateMapOf<String, ProviderState>() }
     val tap = rememberTap()
     val density = LocalDensity.current
@@ -383,6 +413,7 @@ fun BcNowPlaying(
     var spread by remember { mutableStateOf(0.dp) }
     val appliedSpread = remember { FloatArray(1) }
     var heroBottom by remember { mutableStateOf(0.dp) }
+    var heroTop by remember { mutableStateOf(0.dp) }
     var playerCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     val phoneName = phoneLabel(accountName)
 
@@ -481,19 +512,7 @@ fun BcNowPlaying(
         val page = if (artworkTheme) edge else Color.Black
         val mesh = rememberArtworkMesh(item?.thumbnailUrl)
         val meshPrefs = AppSettings.state.collectAsState().value
-        val motionContext = LocalContext.current
-        val motion by androidx.compose.runtime.produceState<com.sound.to.haptics.bitchord.data.canvas.MotionArtwork?>(
-            null, item?.videoId, meshPrefs.animatedCover, meshPrefs.animatedCoverCellular,
-        ) {
-            val metered = (motionContext.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager)?.isActiveNetworkMetered ?: false
-            if (!meshPrefs.animatedCover || (metered && !meshPrefs.animatedCoverCellular)) {
-                value = null
-                return@produceState
-            }
-            value = item?.videoId?.let { com.sound.to.haptics.bitchord.data.canvas.MotionArtworkRepository.cached(it) }
-            val song = item ?: return@produceState
-            value = com.sound.to.haptics.bitchord.data.canvas.MotionArtworkRepository.forSong(song.videoId, song.title, song.artist)
-        }
+        val motion = rememberMotionArtwork(item)
         if (artworkTheme) {
             val blurred = rememberFullArtworkBlurImage(item?.thumbnailUrl)
             val deep by androidx.compose.animation.core.animateFloatAsState(
@@ -503,7 +522,7 @@ fun BcNowPlaying(
             )
             ArtworkMeshBackdrop(
                 mesh = mesh,
-                seam = { if (pane == PlayerPane.MAIN && meshPrefs.fullBleedArtwork) heroBottom * 0.6f else 0.dp },
+                seam = { if (pane == PlayerPane.MAIN && meshPrefs.fullBleedArtwork && !sideways) heroBottom * 0.6f else 0.dp },
                 reduceAnimation = meshPrefs.reduceMotion,
             )
             if (deep > 0f) {
@@ -513,7 +532,7 @@ fun BcNowPlaying(
             Box(Modifier.fillMaxSize().background(Color.Black))
         }
         val motionVisible by animateFloatAsState(if (pane == PlayerPane.MAIN && !waveOn) 1f else 0f, tween(420), label = "motionPane")
-        motion?.let { clip ->
+        motion?.takeUnless { actions.videoPicture || sideways }?.let { clip ->
             MotionArtworkVideo(
                 video = clip,
                 paused = sheetCollapsed || pane != PlayerPane.MAIN || waveOn,
@@ -565,11 +584,74 @@ fun BcNowPlaying(
         }
         val prefs = AppSettings.state.collectAsState().value
         androidx.compose.animation.AnimatedVisibility(
-            visible = pane == PlayerPane.MAIN && prefs.fullBleedArtwork && !(motionShown && !waveOn),
+            visible = !sideways && pane == PlayerPane.MAIN && prefs.fullBleedArtwork && !(motionShown && !waveOn),
             enter = fadeIn(tween(360)),
             exit = fadeOut(tween(200)),
         ) {
-            FullBleedArtwork(item?.thumbnailUrl, fadeTo = if (artworkTheme) Color.Transparent else page, height = heroBottom, modifier = Modifier.playerSheetTarget(sheet, 0.dp).graphicsLayer { alpha = 1f - 0.85f * waveFade })
+            FullBleedArtwork(item?.thumbnailUrl, fadeTo = if (artworkTheme) Color.Transparent else page, height = heroBottom, modifier = Modifier.playerSheetTarget(sheet, 0.dp).eggBlur({ waveFade }))
+        }
+        if (waveOn && !sideways && pane == PlayerPane.MAIN && prefs.fullBleedArtwork) {
+            com.sound.to.haptics.ui.WaveEasterEgg(
+                file = actions.audioFile(),
+                position = smoothPosition,
+                tint = listOfNotNull(ambientGrid.getOrNull(5), ambientGrid.getOrNull(10), ambientGrid.getOrNull(6)),
+                onExit = { waveOn = false },
+                modifier = Modifier.fillMaxWidth().height(heroBottom).clipToBounds(),
+                art = rememberArtworkBitmap(item?.thumbnailUrl),
+                palette = ambientGrid,
+                onProgress = { waveLevel.floatValue = it },
+                stageTop = heroTop,
+            )
+        }
+        val actionRow: @Composable () -> Unit = {
+            ActionRow(
+                bluetoothName = bluetoothName?.takeIf { !phoneOutputForced },
+                lyricsOpen = pane == PlayerPane.LYRICS,
+                queueOpen = pane == PlayerPane.QUEUE,
+                shuffle = shuffle,
+                repeatMode = repeatMode,
+                autoplay = autoplay,
+                onLyrics = { pane = if (pane == PlayerPane.LYRICS) PlayerPane.MAIN else PlayerPane.LYRICS },
+                onOutput = { actions.onRefreshOutputs(); showOutput = true },
+                onQueue = { pane = if (pane == PlayerPane.QUEUE) PlayerPane.MAIN else PlayerPane.QUEUE },
+            )
+            val outputName = bluetoothName?.takeIf { !phoneOutputForced } ?: phoneName
+            Box(Modifier.fillMaxWidth().padding(top = 19.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    outputName,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, textAlign = TextAlign.Center).legibleOnArt(),
+                    color = ink(0.55f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth(0.65f)
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { actions.onRefreshOutputs(); showOutput = true },
+                )
+            }
+        }
+        landscape?.let { columns ->
+            LandscapeSleeve(
+                columns = columns,
+                fullBleed = prefs.fullBleedArtwork && !actions.videoPicture,
+                url = item?.thumbnailUrl,
+                clip = motion?.takeUnless { actions.videoPicture },
+                isPlaying = isPlaying,
+                paused = sheetCollapsed,
+                motionShown = motionShown,
+                onMotionShown = { motionShown = it },
+                artModifier = Modifier.playerSheetTarget(sheet, if (prefs.fullBleedArtwork) 0.dp else 10.dp),
+                onTapSleeve = { pane = PlayerPane.MAIN }.takeIf { pane != PlayerPane.MAIN && picked == null },
+                picture = if (actions.videoPicture && item != null) {
+                    { m -> MusicVideoPicture(videoId = item.videoId, position = smoothPosition, isPlaying = isPlaying, onShown = { videoShown = it }, modifier = m) }
+                } else {
+                    null
+                },
+                overlay = { coords ->
+                    if (prefs.showNerdStats) SleeveNerdStats(item?.videoId, actions.sourceFormat())
+                    if (prefs.showBestPart) BestPartPill(bestPartAt, positionMs, actions.onSeek, frost = rememberFullArtworkBlurImage(item?.thumbnailUrl), sleeve = coords)
+                },
+                actions = actionRow,
+            )
         }
         com.sound.to.haptics.ui.HideStatusBar(AppSettings.state.collectAsState().value.hideStatusBarInPlayer)
         Column(
@@ -579,11 +661,19 @@ fun BcNowPlaying(
                     alpha = controlsAlpha
                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                 }
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = PLAYER_GUTTER),
+                .then(
+                    landscape?.let { Modifier.padding(start = it.paneStart, end = it.paneEnd, top = it.top, bottom = it.bottom) }
+                        ?: Modifier
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .wrapContentWidth()
+                            .widthIn(max = PLAYER_MAX_WIDTH + PLAYER_GUTTER * 2)
+                            .fillMaxWidth()
+                            .padding(horizontal = PLAYER_GUTTER),
+                ),
+            verticalArrangement = if (sideways) Arrangement.Center else Arrangement.Top,
         ) {
-            Box(
+            if (!sideways) Box(
                 Modifier
                     .fillMaxWidth()
                     .height(28.dp)
@@ -606,7 +696,7 @@ fun BcNowPlaying(
                 )
             }
 
-            SharedTransitionLayout(Modifier.fillMaxWidth().weight(1f)) {
+            SharedTransitionLayout(Modifier.fillMaxWidth().then(if (sideways && pane == PlayerPane.MAIN) Modifier.height(TITLE_ROW_HEIGHT) else Modifier.weight(1f))) {
                 AnimatedContent(
                     targetState = pane,
                     transitionSpec = {
@@ -639,8 +729,16 @@ fun BcNowPlaying(
                         animatedVisibilityScope = this@AnimatedContent,
                         boundsTransform = travel,
                     )
+                    val titleRow: @Composable () -> Unit = {
+                        TitleRow(item, liked, actions.onToggleLike, onMore = { menuOpen = true }, moreModifier = moreAnchor, creditsModifier = sharedCredits, buttonsModifier = sharedButtons, onArtist = {
+                            val song = item
+                            if (song != null) scope.launch {
+                                actions.links(song.videoId)?.artistId?.let { id -> actions.onOpenBrowse(id, song.artist, null) }
+                            }
+                        })
+                    }
                     when (current) {
-                        PlayerPane.MAIN -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                        PlayerPane.MAIN -> if (sideways) titleRow() else androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                             val roomy = maxHeight + appliedSpread[0].dp
                             val art = minOf(maxWidth - ART_TRIM, roomy - ART_TITLE_GAP - TITLE_ROW_HEIGHT - TITLE_DECK_GAP).coerceAtLeast(THUMB_SIZE)
                             val slack = (roomy - art - ART_TITLE_GAP - TITLE_ROW_HEIGHT - TITLE_DECK_GAP).coerceAtLeast(0.dp)
@@ -658,13 +756,15 @@ fun BcNowPlaying(
                                             val bottom = root.localPositionOf(c, androidx.compose.ui.geometry.Offset(0f, c.size.height.toFloat())).y
                                             val dp = with(density) { bottom.toDp() } + ART_TITLE_GAP / 2
                                             if (abs((dp - heroBottom).value) >= 1f) heroBottom = dp
+                                            val topDp = with(density) { root.localPositionOf(c, androidx.compose.ui.geometry.Offset.Zero).y.toDp() }
+                                            if (abs((topDp - heroTop).value) >= 1f) heroTop = topDp
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    val sleeveShown = !prefs.fullBleedArtwork && !(motionShown && !waveOn)
+                                    val sleeveShown = !prefs.fullBleedArtwork && !((motionShown || videoShown) && !waveOn)
                                     val sleeve by animateFloatAsState(if (isPlaying || !sleeveShown) 1f else ARTWORK_PAUSE_SHRINK_SCALE, spring(dampingRatio = 0.72f, stiffness = 260f), label = "sleeve")
                                     if (sleeveShown) {
-                                        BcArtwork(
+                                        BcMixArtwork(
                                             item?.thumbnailUrl,
                                             px = 1080,
                                             shape = RoundedCornerShape(10.dp),
@@ -675,26 +775,26 @@ fun BcNowPlaying(
                                                 .graphicsLayer { scaleX = sleeve; scaleY = sleeve }
                                                 .then(sharedArt)
                                                 .shadow(24.dp, RoundedCornerShape(10.dp))
-                                                .graphicsLayer { alpha = 1f - 0.85f * waveFade },
+                                                .eggBlur({ waveFade }, RoundedCornerShape(10.dp)),
                                         )
                                     }
-                                    if (waveOn) {
-                                        val waveImage = rememberFullArtworkBlurImage(item?.thumbnailUrl)
+                                    if (actions.videoPicture && item != null && !waveOn) {
+                                        MusicVideoPicture(
+                                            videoId = item.videoId,
+                                            position = smoothPosition,
+                                            isPlaying = isPlaying,
+                                            onShown = { videoShown = it },
+                                            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)),
+                                        )
+                                    }
+                                    if (waveOn && !prefs.fullBleedArtwork) {
                                         val waveArt = rememberArtworkBitmap(item?.thumbnailUrl)
-                                        if (waveImage != null) {
-                                            androidx.compose.foundation.Image(
-                                                bitmap = waveImage,
-                                                contentDescription = null,
-                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                                modifier = Modifier.matchParentSize().clip(RoundedCornerShape(16.dp)).graphicsLayer { alpha = 0.85f * waveFade },
-                                            )
-                                        }
                                         com.sound.to.haptics.ui.WaveEasterEgg(
                                             file = actions.audioFile(),
                                             position = smoothPosition,
                                             tint = listOfNotNull(ambientGrid.getOrNull(5), ambientGrid.getOrNull(10), ambientGrid.getOrNull(6)),
                                             onExit = { waveOn = false },
-                                            modifier = Modifier.size(art).clip(RoundedCornerShape(10.dp)),
+                                            modifier = Modifier.size(art).graphicsLayer { scaleX = sleeve; scaleY = sleeve }.clip(RoundedCornerShape(10.dp)),
                                             art = waveArt,
                                             palette = ambientGrid,
                                             onProgress = { waveLevel.floatValue = it },
@@ -722,17 +822,12 @@ fun BcNowPlaying(
                                     }
                                 }
                                 Spacer(Modifier.height(ART_TITLE_GAP))
-                                TitleRow(item, liked, actions.onToggleLike, onMore = { menuOpen = true }, moreModifier = moreAnchor, creditsModifier = sharedCredits, buttonsModifier = sharedButtons, onArtist = {
-                                    val song = item
-                                    if (song != null) scope.launch {
-                                        actions.links(song.videoId)?.artistId?.let { id -> actions.onOpenBrowse(id, song.artist, null) }
-                                    }
-                                })
+                                titleRow()
                                 Spacer(Modifier.height(TITLE_DECK_GAP))
                             }
                         }
                         PlayerPane.LYRICS -> Column(Modifier.fillMaxSize()) {
-                            CollapsedHeader(
+                            if (!sideways) CollapsedHeader(
                                 item, liked, actions.onToggleLike,
                                 onMore = {
                                     when {
@@ -757,7 +852,8 @@ fun BcNowPlaying(
                                 onSeek = seekToLyric,
                                 picked = picked,
                                 onPick = onPick,
-                                onStartPick = { picked = setOf(it) },
+                                onStartPick = onPick,
+                                onSubLines = { shareSubLines = it },
                                 controlsOpen = lyricsControlsOpen,
                                 onRevealControls = { lyricsControlsOpen = true },
                                 onHideControls = { lyricsControlsOpen = false },
@@ -766,20 +862,57 @@ fun BcNowPlaying(
                             )
                         }
                         PlayerPane.QUEUE -> Column(Modifier.fillMaxSize()) {
-                            CollapsedHeader(item, liked, actions.onToggleLike, onMore = { menuOpen = true }, onTap = { pane = PlayerPane.MAIN }, artModifier = sharedArt.playerSheetTarget(sheet, 6.dp), creditsModifier = sharedCredits, buttonsModifier = sharedButtons, moreModifier = moreAnchor)
-                            QueuePanel(
-                                queue = queue,
-                                currentVideoId = item?.videoId,
-                                isPlaying = isPlaying,
-                                playingFrom = playingFrom,
-                                autoplayTracks = autoplayTracks,
-                                autoplay = autoplay,
-                                onJumpTo = actions.onJumpTo,
-                                onMove = actions.onMove,
-                                onRemove = actions.onRemove,
-                                onPlayAutoplay = actions.onPlayAutoplay,
-                                onRemoveAutoplay = actions.onRemoveAutoplay,
-                                onMoveAutoplay = actions.onMoveAutoplay,
+                            if (!sideways) CollapsedHeader(item, liked, actions.onToggleLike, onMore = { menuOpen = true }, onTap = { pane = PlayerPane.MAIN }, artModifier = sharedArt.playerSheetTarget(sheet, 6.dp), creditsModifier = sharedCredits, buttonsModifier = sharedButtons, moreModifier = moreAnchor)
+                            val entries = remember(queue, autoplayTracks) {
+                                queue.map { QueueEntry(it.videoId, it.title, it.artist, it.thumbnailUrl, if (it.userQueued) QueueTier.USER else QueueTier.CONTEXT) } +
+                                    autoplayTracks.map { QueueEntry(it.videoId, it.title, it.artist, it.thumbnailUrl, QueueTier.AUTOPLAY) }
+                            }
+                            val currentIndex = actions.queueIndex().takeIf { queue.getOrNull(it)?.videoId == item?.videoId }
+                                ?: queue.indexOfFirst { it.videoId == item?.videoId }
+                            val queuePrefs by AppSettings.state.collectAsState()
+                            val selection = remember { QueueSelectionState() }
+                            val toPlaylist: (List<Int>) -> Unit = { indices ->
+                                playlistSongs = actions.queueSongs(indices)
+                                if (playlistSongs.isNotEmpty()) { actions.onLoadPlaylists(); showPlaylists = true }
+                            }
+                            InlineQueue(
+                                queue = entries,
+                                currentIndex = currentIndex,
+                                autoplayEnabled = autoplay,
+                                contextSource = playingFrom,
+                                artwork = { entry, m -> BcArtwork(entry.thumbnailUrl, px = 226, shape = RoundedCornerShape(6.dp), border = false, modifier = m) },
+                                onJumpTo = { i -> if (i < queue.size) actions.onJumpTo(i) else actions.onPlayAutoplay(i - queue.size) },
+                                onRemove = { i -> if (i < queue.size) actions.onRemove(i) else actions.onRemoveAutoplay(i - queue.size) },
+                                onMove = { from, to ->
+                                    if (from < queue.size && to < queue.size) actions.onMove(from, to)
+                                    else if (from >= queue.size && to >= queue.size) actions.onMoveAutoplay(from - queue.size, to - queue.size)
+                                },
+                                onClear = actions.onClearQueue,
+                                onSwipeToQueue = { i -> actions.onQueueToUser(i, queuePrefs.swipeToPlayNext) },
+                                onBulkAction = { indices, action ->
+                                    when (action) {
+                                        QueueBulkAction.PLAYLIST -> toPlaylist(indices)
+                                        QueueBulkAction.DOWNLOAD -> actions.onDownloadSongs(actions.queueSongs(indices))
+                                    }
+                                },
+                                onRemoveSelected = actions.onRemoveQueueItems,
+                                onAddAllToPlaylist = if (actions.signedIn) toPlaylist else null,
+                                selection = selection,
+                                repeatMode = repeatMode,
+                                playbackControls = {
+                                    QueuePlaybackControls(
+                                        shuffleEnabled = shuffle,
+                                        repeatMode = repeatMode,
+                                        autoplayEnabled = autoplay,
+                                        onToggleShuffle = actions.onToggleShuffle,
+                                        onCycleRepeat = actions.onCycleRepeat,
+                                        onToggleAutoplay = actions.onToggleAutoplay,
+                                        autoMixEnabled = queuePrefs.automix,
+                                        onToggleAutoMix = { AppSettings.setAutomix(!queuePrefs.automix) },
+                                    )
+                                },
+                                onRevealPlayer = { queueControlsOpen = true },
+                                onHidePlayer = { if (!selection.active) queueControlsOpen = false },
                                 modifier = Modifier.fillMaxWidth().weight(1f),
                             )
                         }
@@ -791,7 +924,7 @@ fun BcNowPlaying(
                 Spacer(Modifier.height(96.dp))
             } else {
             val deckReveal = remember { androidx.compose.animation.core.Animatable(1f) }
-            SlidingPlayerDeck(visible = pane != PlayerPane.LYRICS || lyricsControlsOpen, reveal = deckReveal, fadeIn = { pane == PlayerPane.MAIN }) {
+            SlidingPlayerDeck(visible = if (sideways) pane == PlayerPane.MAIN else (pane != PlayerPane.LYRICS || lyricsControlsOpen) && (pane != PlayerPane.QUEUE || queueControlsOpen), reveal = deckReveal, fadeIn = { pane == PlayerPane.MAIN }) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (error != null) {
                 Row(
@@ -826,7 +959,13 @@ fun BcNowPlaying(
                 enabled = item != null,
                 loading = isBuffering,
                 onSeek = actions.onSeek,
-                centerLabel = { HapticsBadge(transientPlaying) },
+                centerLabel = {
+                    val quality = sourceQuality(actions.sourceFormat(), com.sound.to.haptics.bitchord.data.NerdStats.pickedKbps(item?.videoId))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (quality != null) SourceQualityLabel(quality)
+                        HapticsBadge(transientPlaying)
+                    }
+                },
             )
             val transport: @Composable () -> Unit = {
                 TransportRow(
@@ -838,13 +977,15 @@ fun BcNowPlaying(
                     onNext = actions.onNext,
                 )
             }
-            val deckSpread = spread
+            val deckSpread = if (sideways) 0.dp else spread
             val recordSpread = Modifier.layout { m, c ->
                 appliedSpread[0] = deckSpread.value
                 val p = m.measure(c)
                 layout(p.width, p.height) { p.place(0, 0) }
             }
-            if (!AppSettings.state.collectAsState().value.hideVolumeBar) {
+            if (landscape?.compact == true) {
+                transport()
+            } else if (!AppSettings.state.collectAsState().value.hideVolumeBar) {
                 Spacer(Modifier.height(8.dp + deckSpread / 2).then(recordSpread))
                 transport()
                 Spacer(Modifier.height(12.dp + deckSpread / 2))
@@ -858,38 +999,12 @@ fun BcNowPlaying(
             }
             }
             }
-            androidx.compose.animation.AnimatedVisibility(playerChromeShown, enter = fadeIn(tween(300)) + androidx.compose.animation.expandVertically(tween(350)), exit = fadeOut(tween(250)) + androidx.compose.animation.shrinkVertically(tween(350))) {
+            if (!sideways) androidx.compose.animation.AnimatedVisibility(playerChromeShown, enter = fadeIn(tween(300)) + androidx.compose.animation.expandVertically(tween(350)), exit = fadeOut(tween(250)) + androidx.compose.animation.shrinkVertically(tween(350))) {
             Column {
-            ActionRow(
-                bluetoothName = bluetoothName?.takeIf { !phoneOutputForced },
-                lyricsOpen = pane == PlayerPane.LYRICS,
-                queueOpen = pane == PlayerPane.QUEUE,
-                shuffle = shuffle,
-                repeatMode = repeatMode,
-                autoplay = autoplay,
-                onToggleShuffle = actions.onToggleShuffle,
-                onCycleRepeat = actions.onCycleRepeat,
-                onToggleAutoplay = actions.onToggleAutoplay,
-                onLyrics = { pane = if (pane == PlayerPane.LYRICS) PlayerPane.MAIN else PlayerPane.LYRICS },
-                onOutput = { actions.onRefreshOutputs(); showOutput = true },
-                onQueue = { pane = if (pane == PlayerPane.QUEUE) PlayerPane.MAIN else PlayerPane.QUEUE },
-            )
-            val outputName = bluetoothName?.takeIf { !phoneOutputForced } ?: phoneName
-            Box(Modifier.fillMaxWidth().padding(top = 19.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    outputName,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, textAlign = TextAlign.Center).legibleOnArt(),
-                    color = ink(0.55f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth(0.65f)
-                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { actions.onRefreshOutputs(); showOutput = true },
-                )
+            actionRow()
             }
             }
-            }
-            Spacer(Modifier.height(18.dp))
+            if (!sideways) Spacer(Modifier.height(18.dp))
             }
         }
 
@@ -911,24 +1026,18 @@ fun BcNowPlaying(
             visible = picked != null,
             enter = fadeIn(tween(220)) + slideInVertically(tween(360, easing = LYRIC_EASING)) { it },
             exit = fadeOut(tween(180)) + slideOutVertically(tween(260)) { it },
-            modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 36.dp, vertical = 18.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars),
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                GlassAction("Cancel", Icons.Rounded.Close, accent = false, enabled = true, modifier = Modifier.weight(1f)) { picked = null }
-                GlassAction("Share", Icons.Rounded.IosShare, accent = true, enabled = !picked.isNullOrEmpty(), modifier = Modifier.weight(1f)) {
-                    val ready = lyrics as? LyricsUi.Ready
-                    val shown = ready?.let { if (it.synced) it.lines.withIntroGap() else it.lines }
-                    val chosen = picked.orEmpty().sorted().filter { shown?.getOrNull(it)?.text?.isNotEmpty() == true }
-                    val lines = chosen.mapNotNull { shown?.getOrNull(it)?.text }
-                    if (item != null && lines.isNotEmpty()) {
-                        val timed = shown?.takeIf { ready.synced == true }
-                        val times = timed?.let { all -> chosen.map { all[it].timeMs } }.orEmpty()
-                        val endMs = timed?.let { all -> all.getOrNull(chosen.last() + 1)?.timeMs ?: (times.last() + 5_000L) } ?: -1L
-                        shareRequest = LyricsShareRequest(item.title, item.artist, item.thumbnailUrl, lines, times, endMs, actions.playingFile())
-                        picked = null
-                    }
+            LyricsPickBar(shareEnabled = !picked.isNullOrEmpty(), onCancel = { picked = null }, onShare = {
+                val ready = lyrics as? LyricsUi.Ready
+                val synced = ready?.synced == true && AppSettings.state.value.syncedLyrics
+                val shown = ready?.let { if (synced) it.lines.withIntroGap() else it.lines }
+                val lines = shown?.let { lyricsShareLines(com.sound.to.haptics.ui.bitchord.lyrics.bcLines(it, synced), shareSubLines, picked.orEmpty()) }.orEmpty()
+                if (item != null && lines.isNotEmpty()) {
+                    shareRequest = LyricsShareRequest(item.videoId, item.title, item.artist, item.thumbnailUrl, lines, actions.playingFile())
                 }
-            }
+                picked = null
+            })
         }
         com.sound.to.haptics.ui.apple.AppleSheet(visible = shareRequest != null, onDismiss = { shareRequest = null }, playerStyle = true) {
             shareRequest?.let { LyricsShareSheet(it) }
@@ -948,21 +1057,22 @@ fun BcNowPlaying(
                 bluetoothName = bluetoothName,
                 phoneSelected = bluetoothName == null || phoneOutputForced,
                 onSelect = { phone -> actions.onOutputToPhone(phone) },
-                onOpenPipeline = { showOutput = false; showPipeline = true },
+                onOpenPipeline = { showPipeline = true },
             )
         }
         if (showPipeline) {
             AudioPipelineCard(
                 file = actions.playingFile(),
                 isPlaying = isPlaying,
-                transientPlaying = transientPlaying,
-                intensity = sensitivity,
                 outputName = bluetoothName?.takeIf { !phoneOutputForced } ?: phoneName,
                 bluetoothMusic = bluetoothName != null && !phoneOutputForced,
                 onDismiss = { showPipeline = false },
                 sourceFormat = actions.sourceFormat(),
+                levels = actions.levels(),
+                routed = actions.routed(),
             )
         }
+        MixViewOverlay()
         MenuPopover(open = menuOpen && item != null, anchor = menuAnchor, onDismiss = { menuOpen = false }) {
             if (item != null) {
                 SongActionsMenu(
@@ -970,7 +1080,7 @@ fun BcNowPlaying(
                     liked = liked,
                     actions = SongMenuActions(
                         onToggleLike = actions.onToggleLike,
-                        onAddToPlaylist = { actions.onLoadPlaylists(); showPlaylists = true },
+                        onAddToPlaylist = { playlistSongs = listOf(item); actions.onLoadPlaylists(); showPlaylists = true },
                         onPlayNext = { actions.onPlayNext(item) },
                         onAddToQueue = { actions.onAddToQueue(item) },
                         isSaved = { actions.isSaved(item.videoId) },
@@ -978,16 +1088,27 @@ fun BcNowPlaying(
                         links = { actions.links(item.videoId) },
                         onOpenAlbum = { id, name -> actions.onOpenBrowse(id, name, item.thumbnailUrl) },
                         onOpenArtist = { id, name -> actions.onOpenBrowse(id, name, null) },
-                        onSongInfo = { showInfo = true },
+                        onCancelDownload = actions.onCancelDownload,
+                        onPickArtist = { artistChoices = it },
                         onLyricsOffset = { showOffset = true },
                         signedIn = actions.signedIn,
+                        disliked = disliked,
+                        onToggleDislike = actions.onToggleDislike,
+                        onStartRadio = { actions.onStartRadio(item) },
+                        onDownload = { actions.onDownload(item) },
+                        downloading = { actions.isDownloading(item.videoId) },
+                        onCopyLog = { actions.onCopyLog(item) },
+                        isVideo = actions.isVideo,
+                        versionMissing = actions.versionMissing,
+                        onToggleVersion = actions.onToggleVersion,
                     ),
                     onClose = { menuOpen = false },
                 )
             }
         }
-        com.sound.to.haptics.ui.apple.AppleSheet(visible = showPlaylists && item != null, onDismiss = { showPlaylists = false }, playerStyle = true) {
-            item?.let { song -> AddToPlaylistSheet(song, playlists) { p -> showPlaylists = false; actions.onAddToPlaylist(p, song) } }
+        com.sound.to.haptics.ui.apple.AppleSheet(visible = showPlaylists && playlistSongs.isNotEmpty(), onDismiss = { showPlaylists = false }, playerStyle = true) {
+            val songs = playlistSongs
+            songs.firstOrNull()?.let { first -> AddToPlaylistSheet(first, playlists, songs.size) { p -> showPlaylists = false; songs.forEach { actions.onAddToPlaylist(p, it) } } }
         }
         com.sound.to.haptics.ui.apple.AppleSheet(visible = showOffset, onDismiss = { showOffset = false }, playerStyle = true) {
             LyricsOffsetSheet()
@@ -1007,19 +1128,12 @@ fun BcNowPlaying(
                 }
             }
         }
-        if (showInfo && item != null) {
-            val links by androidx.compose.runtime.produceState<com.sound.to.haptics.bitchord.data.model.Song?>(null, item.videoId) { value = actions.links(item.videoId) }
-            SongInfoCard(
-                rows = listOf(
-                    "Album" to (links?.albumName ?: if (links == null) null else "—"),
-                    "Artist" to item.artist.ifBlank { "—" },
-                    "Duration" to duration.time(),
-                    "Haptics" to if (transientPlaying) "Transient" else "Continuous",
-                    "Lyrics" to ((lyrics as? LyricsUi.Ready)?.source ?: "—"),
-                ),
-                title = item.title,
-                artist = item.artist,
-                onDismiss = { showInfo = false },
+        artistChoices?.let { artists ->
+            if (item != null) ArtistPickerDialog(
+                song = com.sound.to.haptics.bitchord.data.model.Song(item.videoId, item.title, item.artist, item.thumbnailUrl),
+                artists = artists,
+                onPick = { artist -> artistChoices = null; artist.browseId?.let { actions.onOpenBrowse(it, artist.name, null) } },
+                onDismiss = { artistChoices = null },
             )
         }
     } }
@@ -1045,7 +1159,7 @@ private fun FullBleedArtwork(url: String?, fadeTo: Color, height: androidx.compo
                     }
                 },
         ) { u ->
-            BcArtwork(u, px = 1080, shape = androidx.compose.ui.graphics.RectangleShape, border = false, modifier = Modifier.fillMaxSize())
+            BcMixArtwork(u, px = 1080, shape = androidx.compose.ui.graphics.RectangleShape, border = false, modifier = Modifier.fillMaxSize())
         }
         Box(
             Modifier
@@ -1093,16 +1207,18 @@ private fun TitleRow(item: BitChordSongItem?, liked: Boolean, onToggleLike: () -
                     contentDescription = if (liked) "Remove from liked" else "Like",
                     active = liked,
                     onClick = onToggleLike,
+                    showDisc = false,
+                    iconSize = 25.dp,
                 )
                 Spacer(Modifier.width(8.dp))
             }
-            CircleGlyph(icon = Icons.Rounded.MoreHoriz, contentDescription = "More", onClick = onMore, modifier = moreModifier)
+            CircleGlyph(icon = Icons.Rounded.MoreHoriz, contentDescription = "More", onClick = onMore, modifier = moreModifier, showDisc = false, iconSize = 25.dp)
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-private fun Modifier.basicMarqueeCompat(): Modifier =
+internal fun Modifier.basicMarqueeCompat(): Modifier =
     this.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1_800)
 
 @Composable
@@ -1126,7 +1242,7 @@ private fun CollapsedHeader(
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BcArtwork(item?.thumbnailUrl, px = 226, shape = RoundedCornerShape(6.dp), border = false, modifier = Modifier.size(THUMB_SIZE).then(artModifier).shadow(8.dp, RoundedCornerShape(6.dp)))
+        BcMixArtwork(item?.thumbnailUrl, px = 226, shape = RoundedCornerShape(6.dp), border = false, modifier = Modifier.size(THUMB_SIZE).then(artModifier).shadow(8.dp, RoundedCornerShape(6.dp)))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).then(creditsModifier)) {
             Text(item?.title.orEmpty(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1135,13 +1251,13 @@ private fun CollapsedHeader(
         Spacer(Modifier.width(8.dp))
         Row(buttonsModifier, verticalAlignment = Alignment.CenterVertically) {
             if (item != null) {
-                CircleGlyph(if (liked) BitChordIcons.StarFilled else BitChordIcons.Star, if (liked) "Remove from liked" else "Like", onToggleLike, active = liked)
+                CircleGlyph(if (liked) BitChordIcons.StarFilled else BitChordIcons.Star, if (liked) "Remove from liked" else "Like", onToggleLike, active = liked, showDisc = false, iconSize = 25.dp)
                 Spacer(Modifier.width(8.dp))
             }
             CircleGlyph(
                 when {
                     closing -> Icons.Rounded.Close
-                    share -> Icons.Rounded.IosShare
+                    share -> BitChordIcons.Share
                     else -> Icons.Rounded.MoreHoriz
                 },
                 when {
@@ -1151,6 +1267,8 @@ private fun CollapsedHeader(
                 },
                 onMore,
                 modifier = moreModifier,
+                showDisc = false,
+                iconSize = 25.dp,
             )
         }
     }
@@ -1270,9 +1388,6 @@ private fun ActionRow(
     shuffle: Boolean,
     repeatMode: Int,
     autoplay: Boolean,
-    onToggleShuffle: () -> Unit,
-    onCycleRepeat: () -> Unit,
-    onToggleAutoplay: () -> Unit,
     onLyrics: () -> Unit,
     onOutput: () -> Unit,
     onQueue: () -> Unit,
@@ -1281,38 +1396,87 @@ private fun ActionRow(
     val edgeInset = ((maxWidth - 44.dp * 2 - (64.dp * 3 + 2.dp)) / 4).coerceAtLeast(0.dp)
     val compactInset = ((maxWidth - 44.dp * 2 - (64.dp * 2 + 1.dp)) / 4).coerceAtLeast(0.dp)
     val closeIn = compactInset - edgeInset
-    val compactness = animateFloatAsState(if (queueOpen) 0f else 1f, tween(220), label = "actionRowCompact")
     Box(Modifier.fillMaxWidth().padding(horizontal = edgeInset), contentAlignment = Alignment.Center) {
-        Box(Modifier.align(Alignment.CenterStart).offset { IntOffset((closeIn.toPx() * compactness.value).roundToInt(), 0) }) {
+        Box(Modifier.align(Alignment.CenterStart).offset { IntOffset(closeIn.roundToPx(), 0) }) {
             BottomGlyph(BitChordIcons.LyricsQuote, if (lyricsOpen) "Close lyrics" else "Lyrics", lyricsOpen, onLyrics)
         }
-        AnimatedContent(
-            targetState = queueOpen,
-            transitionSpec = {
-                (fadeIn(tween(180, delayMillis = 140)) togetherWith fadeOut(tween(140)))
-                    .using(androidx.compose.animation.SizeTransform(clip = false) { _, _ -> tween(220) })
-            },
-            label = "playerBottomPill",
-        ) { modes ->
-            if (modes) {
-                QueueModesPill(shuffle, repeatMode, autoplay, onToggleShuffle, onCycleRepeat, onToggleAutoplay)
-            } else {
-                if (bluetoothName != null) {
-                    val lower = bluetoothName.lowercase()
-                    when {
-                        CAR_WORDS.containsMatchIn(lower) -> BottomGlyph(com.sound.to.haptics.ui.icons.SfIcons.Car, "Audio output", false, onOutput)
-                        HEADPHONE_NAMES.any { it in lower } -> BottomGlyph(com.sound.to.haptics.ui.icons.SfIcons.Bluetooth, "Audio output", false, onOutput)
-                        else -> BottomGlyph(painterResource(R.drawable.bc_output_buds), "Audio output", false, onOutput)
-                    }
-                } else {
-                    BottomGlyph(rememberVectorPainter(BitChordIcons.AirPlay), "Audio output", false, onOutput, iconSize = AIRPLAY_GLYPH_SIZE)
-                }
+        if (bluetoothName != null) {
+            val lower = bluetoothName.lowercase()
+            when {
+                CAR_WORDS.containsMatchIn(lower) -> BottomGlyph(com.sound.to.haptics.ui.icons.SfIcons.Car, "Audio output", false, onOutput)
+                HEADPHONE_NAMES.any { it in lower } -> BottomGlyph(com.sound.to.haptics.ui.icons.SfIcons.Bluetooth, "Audio output", false, onOutput)
+                else -> BottomGlyph(painterResource(R.drawable.bc_output_buds), "Audio output", false, onOutput)
             }
+        } else {
+            BottomGlyph(rememberVectorPainter(BitChordIcons.AirPlay), "Audio output", false, onOutput, iconSize = AIRPLAY_GLYPH_SIZE)
         }
-        Box(Modifier.align(Alignment.CenterEnd).offset { IntOffset(-(closeIn.toPx() * compactness.value).roundToInt(), 0) }) {
+        val badgeIcon = when {
+            repeatMode == com.sound.to.haptics.bitchord.playback.RepeatModes.ONE -> BitChordIcons.QueueRepeatOne
+            shuffle -> BitChordIcons.QueueShuffle
+            repeatMode == com.sound.to.haptics.bitchord.playback.RepeatModes.ALL -> BitChordIcons.QueueRepeat
+            else -> null
+        }
+        val reduce = AppSettings.state.collectAsState().value.reduceMotion
+        val badgeSpec = if (reduce) androidx.compose.animation.core.snap<Float>() else tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+        val modeBadge = animateFloatAsState(if (!queueOpen && badgeIcon != null) 1f else 0f, badgeSpec, label = "queueRepeatBadge")
+        val autoplayBadge = animateFloatAsState(if (!queueOpen && autoplay) 1f else 0f, badgeSpec, label = "queueAutoplayBadge")
+        var lastBadge by remember { mutableStateOf(badgeIcon) }
+        if (badgeIcon != null) lastBadge = badgeIcon
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .offset { IntOffset(-closeIn.roundToPx(), 0) }
+                .queueBadgeDisc(modeBadge, bottom = false, cutout = false)
+                .queueBadgeDisc(autoplayBadge, bottom = true, cutout = false)
+                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen },
+        ) {
             BottomGlyph(BitChordIcons.Queue, "Up next", queueOpen, onQueue)
+            lastBadge?.let { QueueBadge(it, modeBadge, bottom = false, modifier = Modifier.matchParentSize()) }
+            QueueBadge(BitChordIcons.Infinity, autoplayBadge, bottom = true, modifier = Modifier.matchParentSize())
         }
     }
+    }
+}
+
+private val QUEUE_BADGE_INSET = 4.dp
+private val QUEUE_BADGE_SIZE = 17.dp
+private fun queueBadgeScale(shown: Float) = 0.8f + 0.2f * shown
+
+private fun Modifier.queueBadgeDisc(presence: androidx.compose.runtime.State<Float>, bottom: Boolean, cutout: Boolean): Modifier = drawBehind {
+    val shown = presence.value
+    if (shown <= 0f) return@drawBehind
+    val radius = QUEUE_BADGE_SIZE.toPx() / 2f
+    val inset = QUEUE_BADGE_INSET.toPx()
+    val center = androidx.compose.ui.geometry.Offset(size.width - inset - radius, if (bottom) size.height - inset - radius else inset + radius)
+    val scale = queueBadgeScale(shown)
+    drawCircle(
+        color = if (cutout) Color.Black else Color.White.copy(alpha = CIRCLE_DISC_ALPHA),
+        radius = radius * scale,
+        center = center,
+        alpha = shown,
+        blendMode = if (cutout) androidx.compose.ui.graphics.BlendMode.DstOut else androidx.compose.ui.graphics.BlendMode.SrcOver,
+    )
+}
+
+@Composable
+private fun QueueBadge(icon: ImageVector, presence: androidx.compose.runtime.State<Float>, bottom: Boolean, modifier: Modifier) {
+    Box(
+        modifier
+            .queueBadgeDisc(presence, bottom = bottom, cutout = true)
+            .padding(top = if (bottom) 0.dp else QUEUE_BADGE_INSET, bottom = if (bottom) QUEUE_BADGE_INSET else 0.dp, end = QUEUE_BADGE_INSET),
+        contentAlignment = if (bottom) Alignment.BottomEnd else Alignment.TopEnd,
+    ) {
+        Box(
+            Modifier.size(QUEUE_BADGE_SIZE).graphicsLayer {
+                val shown = presence.value
+                alpha = shown
+                scaleX = queueBadgeScale(shown)
+                scaleY = queueBadgeScale(shown)
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = 0.95f), modifier = Modifier.size(13.dp))
+        }
     }
 }
 
@@ -1321,7 +1485,7 @@ private fun BottomGlyph(icon: ImageVector, contentDescription: String, highlight
     BottomGlyph(rememberVectorPainter(icon), contentDescription, highlighted, onClick)
 
 @Composable
-private fun BottomGlyph(icon: androidx.compose.ui.graphics.painter.Painter, contentDescription: String, highlighted: Boolean, onClick: () -> Unit, iconSize: androidx.compose.ui.unit.Dp = 26.dp) {
+internal fun BottomGlyph(icon: androidx.compose.ui.graphics.painter.Painter, contentDescription: String, highlighted: Boolean, onClick: () -> Unit, iconSize: androidx.compose.ui.unit.Dp = 26.dp) {
     val tap = rememberTap()
     val tileAlpha by animateFloatAsState(if (highlighted) 0.62f else 0f, label = "bottomTile")
     Box(
@@ -1362,6 +1526,7 @@ private fun LyricsPanel(
     picked: Set<Int>?,
     onPick: (Int) -> Unit,
     onStartPick: (Int) -> Unit,
+    onSubLines: (List<String>?) -> Unit,
     controlsOpen: Boolean,
     onRevealControls: () -> Unit,
     onHideControls: () -> Unit,
@@ -1374,6 +1539,8 @@ private fun LyricsPanel(
     val sameLanguage = remember(trackKey) { androidx.compose.runtime.mutableStateMapOf<com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode, Boolean>() }
     val ready = state as? LyricsUi.Ready
     val synced = ready != null && ready.synced && AppSettings.state.collectAsState().value.syncedLyrics
+    LaunchedEffect(subLines) { onSubLines(subLines) }
+    val pickContext = LocalContext.current
     LaunchedEffect(mode, ready) {
         val m = mode
         if (m == null || ready == null) { subLines = null; return@LaunchedEffect }
@@ -1421,34 +1588,49 @@ private fun LyricsPanel(
                     onRevealControls = onRevealControls,
                     onHideControls = onHideControls,
                     picked = picked,
-                    onPick = onPick,
-                    onStartPick = onStartPick,
+                    onPick = { if (lyricsPickFits(pickContext, bc.map { it.text }, picked, it)) onPick(it) },
+                    onStartPick = { if (lyricsPickFits(pickContext, bc.map { it.text }, picked, it)) onStartPick(it) },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
         }
+        val karaokeFeature = AppSettings.state.collectAsState().value.karaokeFeature
+        val translateDisc: @Composable () -> Unit = {
+            LyricsModeDisc(
+                icon = Icons.Rounded.Translate,
+                description = if (mode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.TRANSLATE) "Show original lyrics" else "Translate lyrics",
+                active = mode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.TRANSLATE,
+                loading = loadingMode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.TRANSLATE,
+                dimmed = sameLanguage[com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.TRANSLATE] == true,
+            ) {
+                mode = if (mode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.TRANSLATE) null else com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.TRANSLATE
+            }
+        }
         if (ready != null && picked == null) {
             androidx.compose.animation.AnimatedVisibility(controlsOpen, enter = fadeIn(tween(300)), exit = fadeOut(tween(250)), modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 10.dp)) {
-                LyricsModeDisc(
-                    icon = Icons.Rounded.Language,
-                    description = if (mode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.ROMANIZE) "Show original lyrics" else "Romanize lyrics",
-                    active = mode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.ROMANIZE,
-                    loading = loadingMode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.ROMANIZE,
-                    dimmed = sameLanguage[com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.ROMANIZE] == true,
-                ) {
-                    mode = if (mode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.ROMANIZE) null else com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.ROMANIZE
+                Row(verticalAlignment = Alignment.Top) {
+                    LyricsModeDisc(
+                        icon = Icons.Rounded.Language,
+                        description = if (mode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.ROMANIZE) "Show original lyrics" else "Romanize lyrics",
+                        active = mode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.ROMANIZE,
+                        loading = loadingMode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.ROMANIZE,
+                        dimmed = sameLanguage[com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.ROMANIZE] == true,
+                    ) {
+                        mode = if (mode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.ROMANIZE) null else com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.ROMANIZE
+                    }
+                    if (karaokeFeature) {
+                        Spacer(Modifier.width(8.dp))
+                        translateDisc()
+                    }
                 }
             }
+            if (!karaokeFeature) androidx.compose.animation.AnimatedVisibility(controlsOpen, enter = fadeIn(tween(300)), exit = fadeOut(tween(250)), modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 10.dp)) {
+                translateDisc()
+            }
+        }
+        if (karaokeFeature && picked == null) {
             androidx.compose.animation.AnimatedVisibility(controlsOpen, enter = fadeIn(tween(300)), exit = fadeOut(tween(250)), modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 10.dp)) {
-                LyricsModeDisc(
-                    icon = Icons.Rounded.Translate,
-                    description = if (mode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.TRANSLATE) "Show original lyrics" else "Translate lyrics",
-                    active = mode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.TRANSLATE,
-                    loading = loadingMode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.TRANSLATE,
-                    dimmed = sameLanguage[com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.TRANSLATE] == true,
-                ) {
-                    mode = if (mode == com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.TRANSLATE) null else com.sound.to.haptics.bitchord.data.lyrics.LyricsTranslation.Mode.TRANSLATE
-                }
+                com.sound.to.haptics.ui.bitchord.lyrics.KaraokeControl(onTouch = onRevealControls)
             }
         }
     }
@@ -1495,7 +1677,7 @@ private fun androidx.compose.ui.text.TextStyle.forLyrics(rtl: Boolean) = if (rtl
     copy(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr, textAlign = TextAlign.Left)
 }
 
-private fun List<com.sound.to.haptics.bitchord.data.lyrics.LyricLine>.withIntroGap(): List<com.sound.to.haptics.bitchord.data.lyrics.LyricLine> {
+internal fun List<com.sound.to.haptics.bitchord.data.lyrics.LyricLine>.withIntroGap(): List<com.sound.to.haptics.bitchord.data.lyrics.LyricLine> {
     val first = firstOrNull() ?: return this
     return if (first.text.isNotEmpty() && first.timeMs >= MIN_GAP_MS) listOf(com.sound.to.haptics.bitchord.data.lyrics.LyricLine(0L, "")) + this else this
 }
@@ -1527,251 +1709,6 @@ private fun LyricsSkeleton(modifier: Modifier = Modifier) {
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color.White.copy(alpha = 0.12f)),
             )
-        }
-    }
-}
-
-@Composable
-private fun QueuePanel(
-    queue: List<BitChordSongItem>,
-    currentVideoId: String?,
-    isPlaying: Boolean,
-    playingFrom: String?,
-    autoplayTracks: List<BitChordSongItem>,
-    autoplay: Boolean,
-    onJumpTo: (Int) -> Unit,
-    onMove: (Int, Int) -> Unit,
-    onRemove: (Int) -> Unit,
-    onPlayAutoplay: (Int) -> Unit,
-    onRemoveAutoplay: (Int) -> Unit,
-    onMoveAutoplay: (Int, Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val currentIndex = queue.indexOfFirst { it.videoId == currentVideoId }
-    val history = if (AppSettings.state.collectAsState().value.showQueueHistory && currentIndex > 0) {
-        (maxOf(0, currentIndex - 25) until currentIndex).toList()
-    } else {
-        emptyList()
-    }
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = if (history.isEmpty()) 0 else history.size + 1)
-    val rowKeys = remember(queue) {
-        val seen = HashMap<String, Int>()
-        queue.map { s -> val n = seen.merge(s.videoId, 1, Int::plus) ?: 1; "q_${s.videoId}#$n" }
-    }
-    val autoKeys = remember(autoplayTracks) { autoplayTracks.mapIndexed { i, s -> "a_${s.videoId}#$i" } }
-    val upcoming = if (currentIndex >= 0) (currentIndex + 1 until queue.size).toList() else queue.indices.toList()
-    val queueDrag = rememberRowDrag(onMove)
-    val autoDrag = rememberRowDrag(onMoveAutoplay)
-
-    Column(modifier) {
-        Text("Queue", style = MaterialTheme.typography.titleLarge, color = Color.White, modifier = Modifier.padding(top = 4.dp))
-        Spacer(Modifier.height(4.dp))
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().fadingEdges(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            if (history.isNotEmpty()) {
-                item(key = "h_history") { QueueHeading("Previously played", Modifier.padding(top = 12.dp, bottom = 6.dp)) }
-                items(history, key = { "hist_" + rowKeys[it] }) { index ->
-                    QueueRow(queue[index], isCurrent = false, playing = false, onClick = { onJumpTo(index) }, onRemove = { onRemove(index) }, modifier = Modifier.alpha(0.6f))
-                }
-            }
-            if (currentIndex >= 0) {
-                item(key = "h_now") { QueueHeading("Now playing", Modifier.padding(top = 12.dp, bottom = 6.dp)) }
-                item(key = rowKeys[currentIndex]) {
-                    QueueRow(queue[currentIndex], isCurrent = true, playing = isPlaying, onClick = { onJumpTo(currentIndex) }, onRemove = { onRemove(currentIndex) })
-                }
-            }
-            if (upcoming.isNotEmpty()) {
-                item(key = "h_next") {
-                    QueueHeading(playingFrom?.takeIf { it.isNotBlank() }?.let { "Next from $it" } ?: "Up next", Modifier.padding(top = 16.dp, bottom = 6.dp))
-                }
-                items(upcoming, key = { rowKeys[it] }) { index ->
-                    QueueRow(
-                        queue[index],
-                        isCurrent = false,
-                        playing = false,
-                        onClick = { onJumpTo(index) },
-                        onRemove = { onRemove(index) },
-                        drag = queueDrag,
-                        dragIndex = index,
-                        bounds = currentIndex + 1..queue.lastIndex,
-                        modifier = if (queueDrag.held == index) Modifier else Modifier.animateItem(),
-                    )
-                }
-            }
-            if (autoplay || autoplayTracks.isNotEmpty()) {
-                item(key = "h_autoplay") { AutoplayHeading(hasTracks = autoplayTracks.isNotEmpty()) }
-                items(autoplayTracks.indices.toList(), key = { autoKeys[it] }) { index ->
-                    QueueRow(
-                        autoplayTracks[index],
-                        isCurrent = false,
-                        playing = false,
-                        onClick = { onPlayAutoplay(index) },
-                        onRemove = { onRemoveAutoplay(index) },
-                        drag = autoDrag,
-                        dragIndex = index,
-                        bounds = 0..autoplayTracks.lastIndex,
-                        modifier = if (autoDrag.held == index) Modifier else Modifier.animateItem(),
-                    )
-                }
-            }
-        }
-    }
-}
-
-private class RowDrag(val onMove: (Int, Int) -> Unit) {
-    var held by mutableStateOf<Int?>(null)
-    var offset by mutableFloatStateOf(0f)
-    var rowHeight = 1f
-}
-
-@Composable
-private fun rememberRowDrag(onMove: (Int, Int) -> Unit): RowDrag {
-    val latest by rememberUpdatedState(onMove)
-    return remember { RowDrag { a, b -> latest(a, b) } }
-}
-
-@Composable
-private fun QueueHeading(title: String, modifier: Modifier = Modifier) {
-    Text(title, style = MaterialTheme.typography.titleMedium, color = ink(0.75f), modifier = modifier.fillMaxWidth())
-}
-
-@Composable
-private fun AutoplayHeading(hasTracks: Boolean) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(BitChordIcons.Infinity, contentDescription = null, tint = ink(0.75f), modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Column {
-            Text("AutoPlay", style = MaterialTheme.typography.titleMedium, color = Color.White)
-            Text(
-                if (hasTracks) "Similar music, selected to play next" else "Similar music will play when the queue ends",
-                style = MaterialTheme.typography.bodyMedium,
-                color = ink(0.55f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun QueueRow(
-    song: BitChordSongItem,
-    isCurrent: Boolean,
-    playing: Boolean,
-    onClick: () -> Unit,
-    onRemove: () -> Unit,
-    modifier: Modifier = Modifier,
-    drag: RowDrag? = null,
-    dragIndex: Int = -1,
-    bounds: IntRange = IntRange.EMPTY,
-) {
-    val tap = rememberTap()
-    val lifted = drag != null && drag.held == dragIndex
-    Row(
-        modifier
-            .fillMaxWidth()
-            .onSizeChanged { if (drag != null) drag.rowHeight = it.height.toFloat().coerceAtLeast(1f) }
-            .graphicsLayer {
-                if (lifted) translationY = drag.offset
-                shadowElevation = if (lifted) 12.dp.toPx() else 0f
-                shape = RoundedCornerShape(8.dp)
-                clip = lifted
-            }
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (lifted) Color.White.copy(alpha = 0.10f) else Color.Transparent)
-            .clickable { tap(); onClick() }
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (drag != null) {
-            Icon(
-                Icons.Rounded.DragHandle,
-                contentDescription = "Drag to reorder",
-                tint = ink(0.4f),
-                modifier = Modifier
-                    .size(20.dp)
-                    .offset(x = (-4).dp)
-                    .pointerInput(dragIndex, bounds) {
-                        detectDragGestures(
-                            onDragStart = { tap(); drag.held = dragIndex; drag.offset = 0f },
-                            onDragEnd = { drag.held = null; drag.offset = 0f },
-                            onDragCancel = { drag.held = null; drag.offset = 0f },
-                            onDrag = { change, amount ->
-                                change.consume()
-                                val from = drag.held ?: return@detectDragGestures
-                                drag.offset += amount.y
-                                if (drag.offset > drag.rowHeight / 2 && from + 1 in bounds) {
-                                    drag.onMove(from, from + 1); drag.held = from + 1; drag.offset -= drag.rowHeight
-                                } else if (drag.offset < -drag.rowHeight / 2 && from - 1 in bounds) {
-                                    drag.onMove(from, from - 1); drag.held = from - 1; drag.offset += drag.rowHeight
-                                }
-                            },
-                        )
-                    },
-            )
-            Spacer(Modifier.width(4.dp))
-        }
-        BcArtwork(song.thumbnailUrl, px = 226, shape = RoundedCornerShape(6.dp), border = false, modifier = Modifier.size(44.dp))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(song.title, style = MaterialTheme.typography.titleMedium, color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.92f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(song.artist, style = MaterialTheme.typography.bodyMedium, color = ink(0.55f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (isCurrent) {
-            if (playing) PlayingBars(Color.White, Modifier.size(18.dp)) else Icon(Icons.Rounded.GraphicEq, contentDescription = "Now playing", tint = Color.White, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(10.dp))
-        }
-        Box(Modifier.size(32.dp).clip(CircleShape).clickable { tap(); onRemove() }, contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Close, contentDescription = "Remove from queue", tint = ink(0.55f), modifier = Modifier.size(18.dp))
-        }
-    }
-}
-
-@Composable
-private fun QueueModesPill(
-    shuffle: Boolean,
-    repeatMode: Int,
-    autoplay: Boolean,
-    onToggleShuffle: () -> Unit,
-    onCycleRepeat: () -> Unit,
-    onToggleAutoplay: () -> Unit,
-) {
-    Row(
-        Modifier.height(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PillSegment(BitChordIcons.Shuffle, null, if (shuffle) "Shuffle on" else "Shuffle off", shuffle, onToggleShuffle)
-        PillDivider()
-        val one = repeatMode == com.sound.to.haptics.bitchord.playback.RepeatModes.ONE
-        PillSegment(
-            if (one) null else BitChordIcons.Repeat,
-            if (one) "1" else null,
-            when (repeatMode) { com.sound.to.haptics.bitchord.playback.RepeatModes.ONE -> "Repeat one"; com.sound.to.haptics.bitchord.playback.RepeatModes.ALL -> "Repeat all"; else -> "Repeat off" },
-            repeatMode != com.sound.to.haptics.bitchord.playback.RepeatModes.OFF,
-            onCycleRepeat,
-        )
-        PillDivider()
-        PillSegment(BitChordIcons.Infinity, null, if (autoplay) "AutoPlay on" else "AutoPlay off", autoplay, onToggleAutoplay)
-    }
-}
-
-@Composable
-private fun PillDivider() = Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.20f)))
-
-@Composable
-private fun PillSegment(icon: ImageVector?, label: String?, description: String, highlighted: Boolean, onClick: () -> Unit) {
-    val tap = rememberTap()
-    Box(
-        Modifier
-            .width(64.dp)
-            .fillMaxHeight()
-            .background(if (highlighted) Color.White.copy(alpha = 0.14f) else Color.Transparent)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { tap(); onClick() }
-            .semantics { contentDescription = description },
-        contentAlignment = Alignment.Center,
-    ) {
-        val tint = if (highlighted) Color.White else Color.White.copy(alpha = 0.75f)
-        if (icon != null) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
-        } else {
-            Text(label.orEmpty(), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = tint)
         }
     }
 }
@@ -1843,8 +1780,6 @@ private val convertStages = listOf(
     ConvertStage.DOWNLOADING to "Preparing audio",
     ConvertStage.BUILDING to "Generating haptic track",
     ConvertStage.DETECTING to "Detecting transients",
-    ConvertStage.SENDING_TO_PC to "Sending audio to PC",
-    ConvertStage.RECEIVING_FROM_PC to "Receiving from PC",
 )
 
 @Composable
@@ -1884,13 +1819,8 @@ fun BcConverting(state: ConvertState, thumbnailUrl: String?, onCancel: () -> Uni
             Spacer(Modifier.height(28.dp))
             val settings by AppSettings.state.collectAsState()
             val transient = settings.hapticEngine == HapticEngine.TRANSIENT
-            val pc = settings.transientSource == com.sound.to.haptics.settings.TransientSource.PC
             val stages = convertStages.filter { (stage, _) ->
-                state.stage == stage || when (stage) {
-                    ConvertStage.DETECTING -> transient && !pc
-                    ConvertStage.SENDING_TO_PC, ConvertStage.RECEIVING_FROM_PC -> transient && pc
-                    else -> true
-                }
+                state.stage == stage || stage != ConvertStage.DETECTING || transient
             }
             AnimatedContent(state.stage, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) }, label = "convertStage") { stage ->
                 Text(
@@ -1960,14 +1890,15 @@ fun BcMiniPlayer(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
+    inline: Boolean = false,
 ) {
     val tap = rememberTap()
     val shape = RoundedCornerShape(percent = 50)
     val sheet = com.sound.to.haptics.ui.motion.LocalPlayerSheet.current
+    val reduceMotion = AppSettings.state.collectAsState().value.reduceMotion
     Box(
         modifier
             .fillMaxWidth()
-            .height(54.dp)
             .glassSurface(shape)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { tap(); onOpen() }
             .pointerInput(sheet) {
@@ -1987,50 +1918,78 @@ fun BcMiniPlayer(
                 }
             },
     ) {
-        Row(
-            Modifier.fillMaxSize().padding(start = 12.dp, end = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BcArtwork(item.thumbnailUrl, px = 226, shape = RoundedCornerShape(8.dp), modifier = Modifier.size(36.dp).playerSheetSource(sheet, 8.dp))
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(item.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    if (converting) "Building haptics…" else item.artist,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (converting) GlassAccentRed else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+        AnimatedContent(
+            targetState = inline,
+            transitionSpec = {
+                if (reduceMotion) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                else fadeIn() togetherWith fadeOut()
+            },
+            contentAlignment = Alignment.Center,
+            label = "miniInline",
+            modifier = Modifier.fillMaxSize(),
+        ) { compact ->
+            val artSize = if (compact) 30.4.dp else 36.dp
+            val artCorner = if (compact) 5.7.dp else 8.dp
+            Row(
+                Modifier.fillMaxSize().padding(start = if (compact) 9.dp else 12.dp, end = if (compact) 8.dp else 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BcMixArtwork(
+                    item.thumbnailUrl,
+                    px = 226,
+                    shape = RoundedCornerShape(artCorner),
+                    mini = true,
+                    modifier = Modifier.size(artSize).then(if (transition.targetState == androidx.compose.animation.EnterExitState.Visible) Modifier.playerSheetSource(sheet, artCorner) else Modifier),
                 )
-            }
-            Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                if (isBuffering || converting) {
-                    if (converting) com.sound.to.haptics.ui.apple.AppleProgressRing(progress, MaterialTheme.colorScheme.onBackground, Modifier.size(22.dp))
-                    else com.sound.to.haptics.ui.apple.AppleSpinner(MaterialTheme.colorScheme.onBackground, Modifier.size(22.dp))
-                } else {
-                    val interaction = remember { MutableInteractionSource() }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        item.title,
+                        style = if (compact) MaterialTheme.typography.titleMedium.copy(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.W700, letterSpacing = 0.15.sp) else MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        if (converting) "Building haptics…" else item.artist,
+                        style = if (compact) MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 15.sp, letterSpacing = 0.35.sp) else MaterialTheme.typography.bodySmall,
+                        color = if (converting) GlassAccentRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(Modifier.size(if (compact) 32.dp else 40.dp), contentAlignment = Alignment.Center) {
+                    if (isBuffering || converting) {
+                        val ring = if (compact) 18.dp else 22.dp
+                        if (converting) com.sound.to.haptics.ui.apple.AppleProgressRing(progress, MaterialTheme.colorScheme.onBackground, Modifier.size(ring))
+                        else com.sound.to.haptics.ui.apple.AppleSpinner(MaterialTheme.colorScheme.onBackground, Modifier.size(ring))
+                    } else {
+                        val interaction = remember { MutableInteractionSource() }
+                        Icon(
+                            painterResource(if (isPlaying) R.drawable.bc_player_pause else R.drawable.bc_player_play),
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier
+                                .size(if (compact) 24.dp else 32.dp)
+                                .pressScale(interaction, 0.85f)
+                                .clickable(interactionSource = interaction, indication = null) { tap(); onPlayPause() },
+                        )
+                    }
+                }
+                if (!compact) {
+                    Spacer(Modifier.width(8.dp))
+                    val nextInteraction = remember { MutableInteractionSource() }
                     Icon(
-                        painterResource(if (isPlaying) R.drawable.bc_player_pause else R.drawable.bc_player_play),
-                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        painterResource(R.drawable.bc_player_next),
+                        contentDescription = "Next",
                         tint = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier
-                            .size(32.dp)
-                            .pressScale(interaction, 0.85f)
-                            .clickable(interactionSource = interaction, indication = null) { tap(); onPlayPause() },
+                            .size(25.dp)
+                            .pressScale(nextInteraction, 0.85f)
+                            .clickable(interactionSource = nextInteraction, indication = null, enabled = !converting) { tap(); onNext() },
                     )
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            val nextInteraction = remember { MutableInteractionSource() }
-            Icon(
-                painterResource(R.drawable.bc_player_next),
-                contentDescription = "Next",
-                tint = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier
-                    .size(25.dp)
-                    .pressScale(nextInteraction, 0.85f)
-                    .clickable(interactionSource = nextInteraction, indication = null, enabled = !converting) { tap(); onNext() },
-            )
         }
     }
 }
@@ -2098,6 +2057,79 @@ internal fun nerdStatsLine(sourceFormat: String?, pickedKbps: Int?): String {
     }
     val channels = if (surround) "5.1 Surround" else "Stereo"
     return listOfNotNull(codec, rate, channels, kbps?.let { "$it kbps" }).joinToString(" · ")
+}
+
+enum class SourceQuality { DOLBY_ATMOS, HI_RES_LOSSLESS, LOSSLESS, HIGH_QUALITY }
+
+private val LOSSLESS_CODECS = setOf("flac", "alac", "wav", "aiff", "ape", "wv", "dsf", "dff")
+
+internal fun sourceQuality(sourceFormat: String?, pickedKbps: Int?): SourceQuality? {
+    val text = sourceFormat?.lowercase(java.util.Locale.ROOT).orEmpty()
+    if ("dolby atmos" in text || "atmos" in text) return SourceQuality.DOLBY_ATMOS
+    if (text.substringBefore(" · ").trim() in LOSSLESS_CODECS) {
+        val bits = Regex("""(\d+)-bit""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val khz = Regex("""([\d.]+) khz""").find(text)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+        return if (bits > 16 || khz > 48f) SourceQuality.HI_RES_LOSSLESS else SourceQuality.LOSSLESS
+    }
+    val kbps = Regex("""(\d+) kbps""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: pickedKbps ?: 0
+    return if (kbps >= com.sound.to.haptics.bitchord.data.NerdStats.HI_QUALITY_KBPS) SourceQuality.HIGH_QUALITY else null
+}
+
+@Composable
+private fun SourceQualityLabel(quality: SourceQuality) {
+    val shimmer = quality != SourceQuality.HIGH_QUALITY
+    val text = when (quality) {
+        SourceQuality.DOLBY_ATMOS -> "Dolby Atmos"
+        SourceQuality.HI_RES_LOSSLESS -> "Hi-Res Lossless"
+        SourceQuality.LOSSLESS -> "Lossless"
+        SourceQuality.HIGH_QUALITY -> "High quality"
+    }
+    val style = MaterialTheme.typography.labelMedium.copy(
+        fontWeight = FontWeight.Medium,
+        fontSize = (MaterialTheme.typography.labelMedium.fontSize.value + 0.5f).sp,
+    )
+    val chrome = playerChrome()
+    Row(Modifier.additiveChrome(chrome), verticalAlignment = Alignment.CenterVertically) {
+        when (quality) {
+            SourceQuality.HIGH_QUALITY -> Icon(Icons.Rounded.Headphones, contentDescription = null, tint = ink(0.45f), modifier = Modifier.size(13.dp))
+            SourceQuality.DOLBY_ATMOS -> Icon(painterResource(R.drawable.ic_dolby_atmos), contentDescription = null, tint = ink(0.7f))
+            else -> Icon(painterResource(R.drawable.ic_lossless), contentDescription = null, tint = ink(0.7f))
+        }
+        Spacer(Modifier.width(4.dp))
+        if (!shimmer || AppSettings.state.collectAsState().value.reduceMotion) {
+            Text(text, style = style, color = ink(if (shimmer) 0.55f else 0.45f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else {
+            val progress = androidx.compose.animation.core.rememberInfiniteTransition(label = "lossless-shimmer").animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = androidx.compose.animation.core.infiniteRepeatable(tween(3_000, easing = androidx.compose.animation.core.LinearEasing)),
+                label = "lossless-shimmer-progress",
+            )
+            val base = ink(0.55f)
+            Text(
+                text,
+                style = style,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        val band = size.width * 0.6f
+                        val center = -band + progress.value * (size.width + 2 * band)
+                        drawRect(
+                            Brush.linearGradient(
+                                colorStops = arrayOf(0f to base, 0.5f to Color.White, 1f to base),
+                                start = androidx.compose.ui.geometry.Offset(center - band, 0f),
+                                end = androidx.compose.ui.geometry.Offset(center + band, 0f),
+                            ),
+                            blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn,
+                        )
+                    },
+            )
+        }
+    }
 }
 
 @Composable

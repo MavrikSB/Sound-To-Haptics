@@ -1,9 +1,12 @@
+pub mod designer;
 pub mod dsp;
-mod model;
+pub mod feature;
+pub mod synth;
 pub mod transient;
+pub mod voice;
 
-use jni::objects::{JClass, JFloatArray, JIntArray, ReleaseMode};
-use jni::sys::{jboolean, jbyteArray, jint, JNI_FALSE, JNI_TRUE};
+use jni::objects::{JByteArray, JClass, JFloatArray, JIntArray, ReleaseMode};
+use jni::sys::{jboolean, jbyteArray, jfloat, jfloatArray, jint, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -177,42 +180,74 @@ pub extern "system" fn Java_com_sound_to_haptics_haptics_stems_NativeDsp_istft(
     })
 }
 
+fn mono(x: &[f32]) -> transient::Sources<'_> {
+    transient::Sources { drums: x, bass: x, melody: x, other: x, separated: false }
+}
+
 #[no_mangle]
-#[allow(clippy::too_many_arguments)]
-pub extern "system" fn Java_com_sound_to_haptics_haptics_timeline_NativeTransient_analyze(
+pub extern "system" fn Java_com_sound_to_haptics_haptics_timeline_NativeTransient_features(
     mut env: JNIEnv,
     _class: JClass,
-    drums: JFloatArray,
-    bass: JFloatArray,
-    melody: JFloatArray,
-    other: JFloatArray,
-    sample_rate: jint,
-    separated: jboolean,
-    source: jint,
+    samples: JFloatArray,
+) -> jfloatArray {
+    let rows = catch_unwind(AssertUnwindSafe(|| Some(feature::log_mel(&read_floats(&mut env, &samples)?).1)));
+    let Ok(Some(rows)) = rows else { return std::ptr::null_mut() };
+    let Ok(out) = env.new_float_array(rows.len() as jint) else { return std::ptr::null_mut() };
+    match env.set_float_array_region(&out, 0, &rows) {
+        Ok(()) => out.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_sound_to_haptics_haptics_timeline_NativeTransient_design(
+    mut env: JNIEnv,
+    _class: JClass,
+    heard: JFloatArray,
+    samples: JFloatArray,
+    share: JByteArray,
 ) -> jbyteArray {
-    let bytes = catch_unwind(AssertUnwindSafe(|| -> Option<Vec<u8>> {
-        if sample_rate <= 0 {
-            return None;
-        }
-        let d = read_floats(&mut env, &drums)?;
-        let mut pick = |a: &JFloatArray| -> Option<Option<Vec<f32>>> {
-            if a.is_null() || env.is_same_object(a, &drums).ok()? {
-                Some(None)
-            } else {
-                Some(Some(read_floats(&mut env, a)?))
-            }
-        };
-        let b = pick(&bass)?;
-        let m = pick(&melody)?;
-        let o = pick(&other)?;
-        let src = transient::Sources {
-            drums: &d,
-            bass: b.as_deref().unwrap_or(&d),
-            melody: m.as_deref().unwrap_or(&d),
-            other: o.as_deref().unwrap_or(&d),
-            separated: separated == JNI_TRUE,
-        };
-        Some(transient::analyze(&src, sample_rate as u32, source as u8).to_bytes())
+    let bytes = catch_unwind(AssertUnwindSafe(|| {
+        let act = read_floats(&mut env, &heard)?;
+        let x = read_floats(&mut env, &samples)?;
+        let share = if share.is_null() { Vec::new() } else { env.convert_byte_array(&share).ok()? };
+        let voice = voice::apart(&x, &share);
+        let sources = transient::Sources { melody: voice.as_deref().unwrap_or(&x), ..mono(&x) };
+        Some(designer::design(&act, &sources, feature::RATE, transient::SOURCE_DEVICE).to_bytes())
+    }));
+    match bytes {
+        Ok(Some(b)) => env.byte_array_from_slice(&b).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut()),
+        _ => std::ptr::null_mut(),
+    }
+}
+
+fn mix(mode: jint, strength: jfloat, beats: jfloat, vocals: jfloat) -> synth::Mix {
+    let mode = match mode {
+        1 => synth::Mode::Vocals,
+        2 => synth::Mode::Beats,
+        _ => synth::Mode::Full,
+    };
+    synth::Mix { mode, strength, beats, vocals }
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_com_sound_to_haptics_haptics_timeline_NativeTransient_render(
+    env: JNIEnv,
+    _class: JClass,
+    timeline: JByteArray,
+    mode: jint,
+    strength: jfloat,
+    beats: jfloat,
+    vocals: jfloat,
+    motor_hz: jfloat,
+    motor_q: jfloat,
+    rate: jint,
+) -> jbyteArray {
+    let bytes = catch_unwind(AssertUnwindSafe(|| {
+        let score = transient::Timeline::from_bytes(&env.convert_byte_array(&timeline).ok()?)?;
+        let wave = synth::render(&score, &mix(mode, strength, beats, vocals), &synth::Motor { f0: motor_hz, q: motor_q }, u32::try_from(rate).ok()?);
+        Some(wave.iter().flat_map(|v| ((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect::<Vec<u8>>())
     }));
     match bytes {
         Ok(Some(b)) => env.byte_array_from_slice(&b).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut()),
@@ -222,34 +257,25 @@ pub extern "system" fn Java_com_sound_to_haptics_haptics_timeline_NativeTransien
 
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn sth_analyze(
-    drums: *const f32,
-    bass: *const f32,
-    melody: *const f32,
-    other: *const f32,
-    n: usize,
-    sample_rate: u32,
-    separated: u8,
-    source: u8,
-    out: *mut u8,
-    cap: usize,
-) -> i64 {
-    let result = catch_unwind(AssertUnwindSafe(|| -> Option<Vec<u8>> {
-        if drums.is_null() || out.is_null() {
-            return None;
-        }
-        let d = std::slice::from_raw_parts(drums, n);
-        let view = |p: *const f32| if p.is_null() { d } else { std::slice::from_raw_parts(p, n) };
-        let src = transient::Sources { drums: d, bass: view(bass), melody: view(melody), other: view(other), separated: separated != 0 };
-        Some(transient::analyze(&src, sample_rate, source).to_bytes())
+pub extern "system" fn Java_com_sound_to_haptics_haptics_timeline_NativeTransient_pulses(
+    env: JNIEnv,
+    _class: JClass,
+    timeline: JByteArray,
+    mode: jint,
+    strength: jfloat,
+    beats: jfloat,
+    vocals: jfloat,
+    motor_hz: jfloat,
+    motor_q: jfloat,
+    step_ms: jint,
+) -> jbyteArray {
+    let bytes = catch_unwind(AssertUnwindSafe(|| {
+        let score = transient::Timeline::from_bytes(&env.convert_byte_array(&timeline).ok()?)?;
+        Some(synth::pulses(&score, &mix(mode, strength, beats, vocals), &synth::Motor { f0: motor_hz, q: motor_q }, usize::try_from(step_ms).ok()?))
     }));
-    match result {
-        Ok(Some(bytes)) if bytes.len() <= cap => {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
-            bytes.len() as i64
-        }
-        Ok(Some(bytes)) => -(bytes.len() as i64),
-        _ => 0,
+    match bytes {
+        Ok(Some(b)) => env.byte_array_from_slice(&b).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut()),
+        _ => std::ptr::null_mut(),
     }
 }
 

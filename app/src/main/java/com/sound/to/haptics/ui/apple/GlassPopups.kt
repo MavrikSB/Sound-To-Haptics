@@ -305,6 +305,24 @@ fun AppleSheet(
 }
 
 @Composable
+internal fun Modifier.panelFrost(shape: androidx.compose.ui.graphics.Shape, alpha: Float): Modifier =
+    if (!isLiquidGlassSupported()) {
+        clip(shape).background(MenuFrostDark)
+    } else {
+        drawBackdrop(
+            backdrop = LocalAppBackdrop.current,
+            shape = { shape },
+            effects = {
+                colorControls(saturation = 1.8f)
+                blur(24.dp.toPx())
+            },
+            highlight = null,
+            shadow = null,
+            onDrawSurface = { drawRect(MenuFrostDark.copy(alpha = alpha)) },
+        ).clip(shape)
+    }
+
+@Composable
 private fun Modifier.sheetFrost(): Modifier {
     val shape = RoundedCornerShape(topStart = SHEET_CORNER, topEnd = SHEET_CORNER)
     if (!isLiquidGlassSupported()) return clip(shape).background(MenuFrostDark.copy(alpha = 0.97f))

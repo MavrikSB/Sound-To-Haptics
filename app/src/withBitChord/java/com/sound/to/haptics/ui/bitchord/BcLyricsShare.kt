@@ -4,555 +4,701 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
-import android.graphics.Canvas
-import android.graphics.LinearGradient
-import android.graphics.Matrix
-import android.graphics.Paint
-import android.graphics.RadialGradient
-import android.graphics.RectF
-import android.graphics.Shader
-import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
+import android.widget.Toast
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.IosShare
-import androidx.compose.material.icons.rounded.PhoneIphone
-import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
-import androidx.core.content.res.ResourcesCompat
-import coil.imageLoader
-import coil.request.ImageRequest
-import coil.request.SuccessResult
 import com.kyant.shapes.Capsule
 import com.sound.to.haptics.R
+import com.sound.to.haptics.bitchord.data.canvas.AppleMotion
+import com.sound.to.haptics.bitchord.data.canvas.CommunityMotion
+import com.sound.to.haptics.bitchord.data.canvas.MotionArtwork
+import com.sound.to.haptics.bitchord.data.canvas.MotionArtworkRepository
+import com.sound.to.haptics.bitchord.data.canvas.TidalMotion
+import com.sound.to.haptics.bitchord.data.canvas.cleanTrackText
+import com.sound.to.haptics.bitchord.data.lyrics.bc.LyricLine
+import com.sound.to.haptics.ui.apple.AppleSpinner
+import com.sound.to.haptics.ui.apple.MenuFrostDark
 import com.sound.to.haptics.ui.liquid.LocalAppBackdrop
+import com.sound.to.haptics.ui.liquid.backdrop.drawBackdrop
+import com.sound.to.haptics.ui.liquid.backdrop.effects.blur
+import com.sound.to.haptics.ui.liquid.backdrop.effects.colorControls
 import com.sound.to.haptics.ui.liquid.isLiquidGlassSupported
-import com.sound.to.haptics.ui.theme.LocalLiquidGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
+data class LyricsShareLine(
+    val text: String,
+    val subText: String?,
+    val isGap: Boolean = false,
+    val startMs: Long? = null,
+    val endMs: Long? = null,
+    val timing: LyricLine? = null,
+)
+
 class LyricsShareRequest(
+    val videoId: String,
     val title: String,
     val artist: String,
     val artworkUrl: String?,
-    val lines: List<String>,
-    val times: List<Long> = emptyList(),
-    val endMs: Long = -1L,
+    val lines: List<LyricsShareLine>,
     val audio: File? = null,
-) {
-    val canBeVideo: Boolean get() = audio?.isFile == true && times.size == lines.size && lines.isNotEmpty() && endMs > times.first()
+)
+
+const val SHARE_CARD_CHAR_BUDGET = 250
+
+fun fitsOnCard(taken: Int, text: String?): Boolean = taken + (text?.length ?: 0) <= SHARE_CARD_CHAR_BUDGET
+
+fun lyricsPickFits(context: Context, texts: List<String>, picked: Set<Int>?, index: Int): Boolean {
+    if (picked != null && index in picked) return true
+    val taken = picked.orEmpty().sumOf { texts.getOrNull(it)?.length ?: 0 }
+    if (fitsOnCard(taken, texts.getOrNull(index))) return true
+    Toast.makeText(context, CARD_FULL, Toast.LENGTH_SHORT).show()
+    return false
 }
 
-enum class ShareBackground(val label: String) { GRADIENT("Gradient"), COVER("Cover") }
-
-const val LYRICS_SHARE_MAX_LINES = 6
-
-suspend fun renderLyricsShareCard(
-    context: Context,
-    card: LyricsShareRequest,
-    story: Boolean = false,
-    showLogo: Boolean = true,
-    background: ShareBackground = ShareBackground.GRADIENT,
-    highlight: Int? = null,
-): Bitmap =
-    withContext(Dispatchers.Default) {
-        val type = CardFonts(context)
-        val cover = card.artworkUrl?.let { loadCardBitmap(context, it, THUMB_ART_PX) }
-        val backdropCover = if (background == ShareBackground.COVER) card.artworkUrl?.let { loadCardBitmap(context, it, COVER_ART_PX) } ?: cover else null
-
-        val headTop = HEADER_BOTTOM + GAP_ABOVE_BODY
-        val frameRoom = MAX_CARD_H - FOOTER_THUMB - FOOTER_PAD - GAP_BELOW_BODY - headTop
-        val plan = fittestPlan(type, card.lines, frameRoom)
-        val spare = if (story) (frameRoom - plan.content).coerceAtLeast(0f) else 0f
-        val bodyTop = headTop + spare / 2
-        val bodyBottom = bodyTop + plan.content
-        val cardH = bodyBottom + spare / 2 + GAP_BELOW_BODY + FOOTER_THUMB + FOOTER_PAD
-
-        val bitmap = Bitmap.createBitmap(CARD_W, cardH.roundToInt(), Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        if (backdropCover != null) drawCoverBackdrop(canvas, backdropCover, cardH) else drawBackdrop(canvas, cover, cardH)
-
-        if (showLogo) {
-            val brand = type.heading(44f, 0xE6FFFFFF.toInt()).apply { textAlign = Paint.Align.RIGHT }
-            canvas.drawText(BRAND, CARD_W - CARD_MARGIN, HEADER_BASELINE, brand)
-            drawLogo(canvas, context, CARD_W - CARD_MARGIN - brand.measureText(BRAND) - LOGO_GAP, HEADER_BASELINE)
+fun lyricsShareLines(source: List<LyricLine>, subLines: List<String>?, picks: Set<Int>): List<LyricsShareLine> {
+    val chosen = picks.sorted()
+    val synced = source.any { it.timeMs > 0L }
+    return buildList {
+        chosen.forEachIndexed { position, index ->
+            val prevIndex = if (position > 0) chosen[position - 1] else -1
+            val isSkipped = position > 0 && index > prevIndex + 1
+            val prevWindow = if (position > 0 && synced) singWindow(source, prevIndex, index) else null
+            val gapStart: Long? = prevWindow?.second
+            val currStart: Long? = source.getOrNull(index)?.timeMs?.coerceAtLeast(0L)
+            val hasInterlude = synced && gapStart != null && currStart != null && (currStart - gapStart) >= 1_500L
+            if (isSkipped || hasInterlude) {
+                var gStart: Long? = null
+                var gEnd: Long? = null
+                if (synced && gapStart != null && currStart != null && currStart > gapStart) {
+                    gStart = if (currStart - gapStart <= MAX_GAP_SHARE_MS) gapStart else currStart - MAX_GAP_SHARE_MS
+                    gEnd = currStart
+                }
+                add(LyricsShareLine(text = "", subText = null, isGap = true, startMs = gStart, endMs = gEnd))
+            }
+            val line = source.getOrNull(index) ?: return@forEachIndexed
+            val sub = subLines?.getOrNull(index)
+            val window = if (synced) singWindow(source, index, chosen.getOrNull(position + 1)) else null
+            add(
+                LyricsShareLine(
+                    text = line.text,
+                    subText = sub?.takeIf { it.isNotBlank() && it != line.text },
+                    startMs = window?.first,
+                    endMs = window?.second,
+                    timing = line.takeIf { synced },
+                ),
+            )
         }
-
-        var y = bodyTop
-        for (row in plan.rows) {
-            val baseline = y + row.gapBefore - row.paint.ascent()
-            val x = if (row.rtl) CARD_W - CARD_MARGIN else CARD_MARGIN
-            row.paint.textAlign = if (row.rtl) Paint.Align.RIGHT else Paint.Align.LEFT
-            row.paint.alpha = if (highlight == null || row.source == highlight) 255 else DIM_LINE_ALPHA
-            canvas.drawText(row.text, x, baseline, row.paint)
-            y += row.gapBefore + row.height
-        }
-
-        val thumbY = cardH - FOOTER_PAD - FOOTER_THUMB
-        drawArtwork(canvas, cover, card.title, CARD_MARGIN, thumbY, FOOTER_THUMB)
-        val textX = CARD_MARGIN + FOOTER_THUMB + 34f
-        val room = CARD_W - CARD_MARGIN - textX
-        val title = type.body(50f, android.graphics.Color.WHITE, bold = true)
-        canvas.drawText(ellipsised(card.title, title, room), textX, thumbY + 74f, title)
-        val artist = type.body(42f, 0x99FFFFFF.toInt())
-        canvas.drawText(ellipsised(card.artist, artist, room), textX, thumbY + 132f, artist)
-        bitmap
-    }
-
-private class Row(val text: String, val paint: Paint, val height: Float, val gapBefore: Float, val rtl: Boolean, val source: Int)
-
-private class Plan(val rows: List<Row>, val ascent: Float) {
-    val content: Float get() = ascent + rows.fold(0f) { total, row -> total + row.gapBefore + row.height }
+    }.filter { it.isGap || it.text.isNotBlank() }
 }
 
-private fun fittestPlan(type: CardFonts, lines: List<String>, room: Float): Plan {
-    for (size in FIT_LADDER) {
-        val plan = planAt(type, lines, size)
-        if (plan.content <= room) return plan
-    }
-    return planAt(type, lines, FIT_LADDER.last())
-}
-
-private fun planAt(type: CardFonts, lines: List<String>, size: Float): Plan {
-    val rows = mutableListOf<Row>()
-    lines.forEachIndexed { index, line ->
-        val rtl = readsRightToLeft(listOf(line))
-        val paint = type.heading(size, android.graphics.Color.WHITE).apply { letterSpacing = TRACKING }
-        wrap(line, paint, CARD_CONTENT_W).forEachIndexed { i, text ->
-            val gap = if (rows.isNotEmpty() && i == 0 && index > 0) size * 0.55f else 0f
-            rows += Row(text, paint, size * LEAD, gap, rtl, index)
-        }
-    }
-    return Plan(rows, -type.heading(size, 0).ascent())
-}
-
-private fun wrap(text: String, paint: Paint, width: Float): List<String> {
-    val out = mutableListOf<String>()
-    var rest = text.trim()
-    while (rest.isNotEmpty()) {
-        val fit = paint.breakText(rest, true, width, null)
-        if (fit <= 0) { out += rest; break }
-        val space = rest.lastIndexOf(' ', fit - 1)
-        val take = if (space > 0 && fit < rest.length) space else fit
-        out += rest.substring(0, take).trimEnd()
-        rest = rest.substring(take).trimStart()
-    }
-    return out.filter { it.isNotEmpty() }.ifEmpty { listOf("") }
-}
-
-private fun drawCoverBackdrop(canvas: Canvas, cover: Bitmap, height: Float) {
-    val scale = maxOf(CARD_W / cover.width.toFloat(), height / cover.height.toFloat())
-    val w = cover.width * scale
-    val h = cover.height * scale
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    canvas.drawBitmap(cover, null, android.graphics.RectF((CARD_W - w) / 2f, (height - h) / 2f, (CARD_W + w) / 2f, (height + h) / 2f), paint)
-    paint.shader = LinearGradient(0f, 0f, 0f, height, intArrayOf(0xA6000000.toInt(), 0x73000000, 0xD9000000.toInt()), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
-    canvas.drawRect(0f, 0f, CARD_W.toFloat(), height, paint)
-}
-
-suspend fun renderLyricsVideo(
-    context: Context,
-    card: LyricsShareRequest,
-    story: Boolean,
-    showLogo: Boolean,
-    background: ShareBackground,
-): File? = withContext(Dispatchers.Default) {
-    val audio = card.audio ?: return@withContext null
-    if (!card.canBeVideo) return@withContext null
-    val dir = File(context.cacheDir, "share/video").apply { deleteRecursively(); mkdirs() }
-    val list = StringBuilder()
-    val durations = lyricVideoDurations(card.times, card.endMs)
-    card.lines.indices.forEach { i ->
-        val frame = File(dir, "frame_$i.png")
-        val bitmap = renderLyricsShareCard(context, card, story, showLogo, background, highlight = i)
-        frame.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        bitmap.recycle()
-        list.append("file '").append(frame.name).append("'\nduration ").append("%.3f".format(java.util.Locale.US, durations[i] / 1000.0)).append('\n')
-    }
-    list.append("file 'frame_${card.lines.lastIndex}.png'\n")
-    val listFile = File(dir, "frames.txt").apply { writeText(list.toString()) }
-    val out = File(dir, "lyrics.mp4")
-    val start = card.times.first() / 1000.0
-    val total = durations.sum() / 1000.0
-    val inputs = "-y -f concat -safe 0 -i \"${listFile.absolutePath}\" " +
-        "-ss ${"%.3f".format(java.util.Locale.US, start)} -t ${"%.3f".format(java.util.Locale.US, total)} -i \"${audio.absolutePath}\" " +
-        "-filter_complex \"[0:v]scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=30,format=yuv420p[v];[1:a]${com.sound.to.haptics.haptics.HapticLayout.MUSIC_PAIR}[a]\" " +
-        "-map \"[v]\" -map \"[a]\" "
-    val tail = " -c:a aac -b:a 192k -movflags +faststart -shortest \"${out.absolutePath}\""
-    for (codec in VIDEO_CODECS) {
-        out.delete()
-        if (com.sound.to.haptics.haptics.stems.TransientTrack.runFfmpeg(inputs + codec + tail) && out.length() > 0) return@withContext out
-    }
-    null
-}
-
-fun lyricVideoDurations(times: List<Long>, endMs: Long): List<Long> = times.mapIndexed { i, t ->
-    val next = times.getOrNull(i + 1) ?: endMs
-    (next - t).coerceAtLeast(MIN_LINE_MS)
-}
-
-private const val MIN_LINE_MS = 400L
-private val VIDEO_CODECS = listOf("-c:v libopenh264 -b:v 8M -pix_fmt yuv420p", "-c:v mpeg4 -q:v 2")
-private const val PREVIEW_W = 540
-
-private suspend fun renderPreviewFrames(context: Context, card: LyricsShareRequest, story: Boolean, showLogo: Boolean, background: ShareBackground): List<Bitmap> =
-    card.lines.indices.map { i ->
-        val full = renderLyricsShareCard(context, card, story, showLogo, background, highlight = i)
-        val small = Bitmap.createScaledBitmap(full, PREVIEW_W, (full.height * PREVIEW_W / full.width.toFloat()).roundToInt(), true)
-        if (small !== full) full.recycle()
-        small
-    }
-private const val DIM_LINE_ALPHA = 0x5C
-
-private fun drawBackdrop(canvas: Canvas, cover: Bitmap?, height: Float) {
-    val colors = quarterColors(cover)
-    canvas.drawColor(dim(colors.first()))
-    val anchors = listOf(0.20f to 0.16f, 0.84f to 0.22f, 0.76f to 0.66f, 0.18f to 0.78f)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    colors.forEachIndexed { i, color ->
-        val (fx, fy) = anchors[i]
-        val cx = CARD_W * fx
-        val cy = height * fy
-        val r = CARD_W * 0.95f
-        paint.shader = RadialGradient(cx, cy, r, intArrayOf(withAlpha(color, 210), withAlpha(color, 0)), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
-        canvas.drawCircle(cx, cy, r, paint)
-    }
-    paint.shader = LinearGradient(0f, 0f, 0f, height, intArrayOf(0x8C000000.toInt(), 0x59000000, 0xCC000000.toInt()), floatArrayOf(0f, 0.42f, 1f), Shader.TileMode.CLAMP)
-    canvas.drawRect(0f, 0f, CARD_W.toFloat(), height, paint)
-}
-
-private fun quarterColors(bitmap: Bitmap?): List<Int> {
-    val fallback = listOf(0xFF3A1C71.toInt(), 0xFFD76D77.toInt(), 0xFF2B5876.toInt(), 0xFFFFAF7B.toInt())
-    val b = bitmap ?: return fallback
-    val w = b.width
-    val h = b.height
-    if (w < 2 || h < 2) return fallback
-    return listOf(0 to 0, 1 to 0, 1 to 1, 0 to 1).map { (qx, qy) ->
-        var r = 0L; var g = 0L; var bl = 0L; var n = 0L
-        val step = maxOf(1, w / 32)
-        for (y in (qy * h / 2) until ((qy + 1) * h / 2) step step) for (x in (qx * w / 2) until ((qx + 1) * w / 2) step step) {
-            val p = b.getPixel(x, y)
-            r += (p shr 16) and 0xFF; g += (p shr 8) and 0xFF; bl += p and 0xFF; n++
-        }
-        val hsv = FloatArray(3)
-        android.graphics.Color.RGBToHSV((r / n).toInt(), (g / n).toInt(), (bl / n).toInt(), hsv)
-        hsv[1] = (hsv[1] * 1.2f).coerceIn(0.25f, 0.85f)
-        hsv[2] = hsv[2].coerceIn(0.35f, 0.75f)
-        android.graphics.Color.HSVToColor(hsv)
-    }
-}
-
-private fun dim(color: Int): Int {
-    val hsv = FloatArray(3)
-    android.graphics.Color.colorToHSV(color, hsv)
-    hsv[2] *= 0.45f
-    return android.graphics.Color.HSVToColor(hsv)
-}
-
-private fun withAlpha(color: Int, alpha: Int) = (color and 0x00FFFFFF) or (alpha shl 24)
-
-private fun drawArtwork(canvas: Canvas, bitmap: Bitmap?, fallback: String, x: Float, y: Float, size: Float) {
-    val bounds = RectF(x, y, x + size, y + size)
-    val radius = size * 0.10f
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    if (bitmap != null) {
-        val scale = size / minOf(bitmap.width, bitmap.height).toFloat()
-        val m = Matrix().apply {
-            setScale(scale, scale)
-            postTranslate(x - (bitmap.width * scale - size) / 2f, y - (bitmap.height * scale - size) / 2f)
-        }
-        paint.shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(m) }
+internal fun singWindow(lines: List<LyricLine>, index: Int, nextPicked: Int?): Pair<Long, Long>? {
+    val line = lines.getOrNull(index) ?: return null
+    val start = line.timeMs.coerceAtLeast(0L)
+    val nextStamp = lines.getOrNull(index + 1)?.timeMs?.takeIf { it > start }
+    val sungUntil = line.sungUntilMs?.takeIf { it > start }
+    val hasInterlude = sungUntil != null && nextStamp != null && (nextStamp - sungUntil) >= 3_000L
+    val end = if (nextPicked == index + 1 && nextStamp != null && !hasInterlude) {
+        nextStamp
     } else {
-        val hue = (fallback.hashCode().toFloat() % 360f + 360f) % 360f
-        paint.color = android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.55f, 0.45f))
+        val tail = sungUntil?.plus(SHARE_TAIL_MS) ?: nextStamp ?: (start + SHARE_LINE_FALLBACK_MS)
+        minOf(tail, nextStamp ?: Long.MAX_VALUE, start + SHARE_LINE_MAX_MS)
     }
-    canvas.drawRoundRect(bounds, radius, radius, paint)
-}
-
-private fun drawLogo(canvas: Canvas, context: Context, right: Float, baseline: Float) {
-    val logo = runCatching { ResourcesCompat.getDrawable(context.resources, R.drawable.bc_logo, null) }.getOrNull() ?: return
-    val w = LOGO_H * logo.intrinsicWidth.coerceAtLeast(1) / logo.intrinsicHeight.coerceAtLeast(1)
-    val left = right - w
-    val top = baseline - LOGO_H
-    logo.setTint(0xE6FFFFFF.toInt())
-    logo.setBounds(left.toInt(), top.toInt(), (left + w).toInt(), (top + LOGO_H).toInt())
-    logo.draw(canvas)
-}
-
-private fun ellipsised(text: String, paint: Paint, width: Float): String {
-    if (paint.measureText(text) <= width) return text
-    var end = text.length
-    while (end > 1 && paint.measureText(text.take(end) + "…") > width) end--
-    return text.take(end).trimEnd() + "…"
-}
-
-private class CardFonts(context: Context) {
-    private val heavy = font(context, R.font.sf_pro_display_heavy) ?: Typeface.DEFAULT_BOLD
-    private val semibold = font(context, R.font.sf_pro_display_semibold) ?: Typeface.DEFAULT_BOLD
-    private val regular = font(context, R.font.sf_pro_display_regular) ?: Typeface.DEFAULT
-    fun heading(size: Float, color: Int) = paint(heavy, size, color)
-    fun body(size: Float, color: Int, bold: Boolean = false) = paint(if (bold) semibold else regular, size, color)
-    private fun paint(face: Typeface, size: Float, color: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = face; textSize = size; this.color = color }
-    private fun font(context: Context, id: Int): Typeface? = runCatching { ResourcesCompat.getFont(context, id) }.getOrNull()
-}
-
-private suspend fun loadCardBitmap(context: Context, url: String, px: Int): Bitmap? = runCatching {
-    val request = ImageRequest.Builder(context).data(artworkAt(url, px) ?: url).size(px).allowHardware(false).build()
-    ((context.imageLoader.execute(request) as? SuccessResult)?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-}.getOrNull()
-
-private const val CARD_W = 1080
-private const val THUMB_ART_PX = 544
-private const val COVER_ART_PX = 1600
-private const val MAX_CARD_H = 1920f
-private const val CARD_MARGIN = 72f
-private const val CARD_CONTENT_W = CARD_W - CARD_MARGIN * 2
-private const val LOGO_GAP = 20f
-private const val LOGO_H = 44f
-private const val BRAND = "BitChord · Sound To Haptics"
-private const val HEADER_BASELINE = 132f
-private const val HEADER_BOTTOM = 170f
-private const val GAP_ABOVE_BODY = 20f
-private const val GAP_BELOW_BODY = 20f
-private const val FOOTER_THUMB = 160f
-private const val FOOTER_PAD = 96f
-private val FIT_LADDER = floatArrayOf(96f, 88f, 80f, 72f, 64f, 56f, 50f, 44f, 38f, 32f)
-private const val TRACKING = -0.7f / 34f
-private const val LEAD = 41f / 34f
-
-private suspend fun saveToGallery(context: Context, bitmap: Bitmap, title: String): Boolean = withContext(Dispatchers.IO) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@withContext false
-    runCatching {
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "lyrics-${title.take(40).replace(Regex("[^\\p{L}\\p{N}]+"), "-")}-${System.currentTimeMillis()}.png")
-            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Sound To Haptics")
-        }
-        val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return@runCatching false
-        context.contentResolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } ?: return@runCatching false
-        true
-    }.getOrDefault(false)
-}
-
-private suspend fun saveVideoToGallery(context: Context, video: File, title: String): Boolean = withContext(Dispatchers.IO) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@withContext false
-    runCatching {
-        val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, "lyrics-${title.take(40).replace(Regex("[^\\p{L}\\p{N}]+"), "-")}-${System.currentTimeMillis()}.mp4")
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Sound To Haptics")
-        }
-        val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return@runCatching false
-        context.contentResolver.openOutputStream(uri)?.use { out -> video.inputStream().use { it.copyTo(out) } } ?: return@runCatching false
-        true
-    }.getOrDefault(false)
+    return start to end
 }
 
 @Composable
-private fun ShareSegments(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+fun LyricsPickBar(shareEnabled: Boolean, onCancel: () -> Unit, onShare: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(18.dp)
     Row(
-        Modifier.fillMaxWidth().clip(Capsule()).background(Color.White.copy(alpha = 0.08f)).padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = modifier
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .fillMaxWidth()
+            .barSurface(shape)
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        labels.forEachIndexed { i, label ->
-            val on = i == selected
-            val fill by androidx.compose.animation.animateColorAsState(if (on) Color.White.copy(alpha = 0.22f) else Color.Transparent, label = "shareSegment")
-            Box(
-                Modifier.weight(1f).clip(Capsule()).background(fill).clickable { onSelect(i) }.padding(vertical = 9.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = Color.White)
-            }
-        }
+        PickAction("Cancel", Icons.Rounded.Close, accent = false, enabled = true, modifier = Modifier.weight(1f), onClick = onCancel)
+        PickAction("Share", Icons.Rounded.IosShare, accent = true, enabled = shareEnabled, modifier = Modifier.weight(1f), onClick = onShare)
     }
 }
 
-private suspend fun cacheForSharing(context: Context, bitmap: Bitmap): android.net.Uri? = withContext(Dispatchers.IO) {
-    runCatching {
-        val file = File(context.cacheDir, "share/lyrics.png").apply { parentFile?.mkdirs() }
-        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    }.getOrNull()
+@Composable
+private fun Modifier.barSurface(shape: Shape): Modifier {
+    val frosted = if (isLiquidGlassSupported()) {
+        drawBackdrop(
+            backdrop = LocalAppBackdrop.current,
+            shape = { shape },
+            effects = {
+                colorControls(saturation = 1.25f)
+                blur(40.dp.toPx())
+            },
+            highlight = null,
+            onDrawSurface = { drawRect(MenuFrostDark.copy(alpha = 0.45f)) },
+        )
+    } else {
+        clip(shape).background(MenuFrostDark.copy(alpha = 0.70f))
+    }
+    return frosted.border(0.5.dp, Color.White.copy(alpha = 0.10f), shape)
+}
+
+@Composable
+private fun RowScope.PickAction(label: String, icon: ImageVector, accent: Boolean, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val background = if (accent) Color.White.copy(alpha = if (enabled) 1f else 0.3f) else Color.White.copy(alpha = if (enabled) 0.10f else 0.05f)
+    val foreground = if (accent) Color(0xFF121212).copy(alpha = if (enabled) 1f else 0.4f) else Color.White.copy(alpha = if (enabled) 0.85f else 0.4f)
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(background)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 15.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = foreground, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.W700, color = foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private enum class ShareBackground(val label: String) {
+    GRADIENT("Gradient"),
+    APPLE("Apple"),
+    CLASSIC("Classic"),
+}
+
+private val shareClips = ConcurrentHashMap<String, Map<ShareBackground, MotionArtwork>>()
+
+private fun MotionArtwork.background(): ShareBackground =
+    if (url.contains("apple.com", ignoreCase = true)) ShareBackground.APPLE else ShareBackground.CLASSIC
+
+private fun cachedShareClips(request: LyricsShareRequest): Map<ShareBackground, MotionArtwork> =
+    shareClips[request.videoId]
+        ?: MotionArtworkRepository.cached(request.videoId)?.let { mapOf(it.background() to it) }.orEmpty()
+
+private suspend fun shareClipsFor(request: LyricsShareRequest): Map<ShareBackground, MotionArtwork> {
+    shareClips[request.videoId]?.let { return it }
+    val title = cleanTrackText(request.title)
+    val artist = cleanTrackText(request.artist)
+    if (title.isBlank() || artist.isBlank()) return emptyMap()
+    val found = withContext(Dispatchers.IO) {
+        fun pick(search: () -> MotionArtwork?) = runCatching(search).getOrNull()?.takeIf { it.matches(title, artist) }
+        buildMap {
+            pick { AppleMotion.search(title, artist) }?.let { put(ShareBackground.APPLE, it) }
+            (pick { TidalMotion.search(title, artist) } ?: pick { CommunityMotion.search(title, artist) })?.let { put(ShareBackground.CLASSIC, it) }
+        }
+    }
+    shareClips[request.videoId] = found
+    return found
 }
 
 @Composable
 fun LyricsShareSheet(request: LyricsShareRequest) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val screenH = LocalConfiguration.current.screenHeightDp
     var image by remember(request) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(request) { mutableStateOf(false) }
     var saved by remember(request) { mutableStateOf(false) }
-    var story by remember(request) { mutableStateOf(false) }
-    var showLogo by remember(request) { mutableStateOf(true) }
+    var story by remember(request) { mutableStateOf(true) }
+    var showLogo by remember { mutableStateOf(cardLogo(context)) }
+    var clips by remember(request) { mutableStateOf(cachedShareClips(request)) }
+    LaunchedEffect(request) { clips = clips + runCatching { shareClipsFor(request) }.getOrDefault(emptyMap()) }
     var background by remember(request) { mutableStateOf(ShareBackground.GRADIENT) }
-    var asVideo by remember(request) { mutableStateOf(false) }
+    var asVideo by remember(request) { mutableStateOf(true) }
+    val clip = background.takeIf { asVideo && it != ShareBackground.GRADIENT }?.let(clips::get)
+    val timeline = remember(request) { shareTimeline(request.lines) }
+    val videoPossible = timeline != null || clips.isNotEmpty()
+    val isVideo = asVideo && (clip != null || timeline != null)
+    var saving by remember(request) { mutableStateOf(false) }
+    val backdrop = rememberFullArtworkBlurImage(request.artworkUrl)?.asAndroidBitmap()
+
+    var painter by remember(request) { mutableStateOf<LyricsCardPainter?>(null) }
+    LaunchedEffect(request, story, showLogo, clip, backdrop) {
+        image = null
+        painter = null
+        failed = false
+        saved = false
+        runCatching {
+            val paint = lyricsCardPainter(context, request, story, showLogo, transparent = clip != null, backdrop = backdrop)
+            image = withContext(Dispatchers.Default) { paint.render(null) }
+            painter = paint
+        }.onFailure { failed = true }
+    }
+
     var exporting by remember(request) { mutableStateOf(false) }
-    LaunchedEffect(request, story, showLogo, background) {
-        image = null; failed = false; saved = false
-        image = runCatching { renderLyricsShareCard(context, request, story, showLogo, background) }.onFailure { failed = true }.getOrNull()
-    }
-    var frames by remember(request) { mutableStateOf<List<Bitmap>>(emptyList()) }
-    var frameIndex by remember(request) { mutableStateOf(0) }
-    LaunchedEffect(request, story, showLogo, background, asVideo) {
-        frames = emptyList()
-        if (!asVideo || !request.canBeVideo) return@LaunchedEffect
-        frames = runCatching { renderPreviewFrames(context, request, story, showLogo, background) }.getOrDefault(emptyList())
-        val durations = lyricVideoDurations(request.times, request.endMs)
-        while (frames.isNotEmpty()) {
-            for (i in frames.indices) {
-                frameIndex = i
-                kotlinx.coroutines.delay(durations.getOrElse(i) { 1_000L }.coerceIn(MIN_LINE_MS, 4_000L))
-            }
-        }
-    }
-    suspend fun video(): File? {
+    var exportProgress by remember(request) { mutableStateOf<Int?>(null) }
+    var exported by remember(request) { mutableStateOf<Pair<Any, File>?>(null) }
+    suspend fun videoFile(): File? {
+        val look = listOf(clip, story, showLogo)
+        exported?.takeIf { it.first == look && it.second.exists() }?.let { return it.second }
         exporting = true
+        exportProgress = 0
         return try {
-            renderLyricsVideo(context, request, story, showLogo, background).also { if (it == null) failed = true }
+            val overlay = lyricsCardPainter(context, request, story, showLogo, transparent = true)
+            exportLyricsVideo(context, request, clip, overlay, backdrop) { exportProgress = it }?.also { exported = look to it }
         } finally {
             exporting = false
+            exportProgress = null
         }
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Share lyrics", style = MaterialTheme.typography.titleLarge.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold), color = Color.White, modifier = Modifier.fillMaxWidth())
-        Text("The lines you picked, laid out on a card with the cover.", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f), modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 12.dp))
-        val bitmap = image
-        val ratio = bitmap?.let { it.width.toFloat() / it.height } ?: (9f / 16f)
-        val preview = Modifier.fillMaxWidth((0.72f * ratio).coerceIn(0.36f, 0.92f)).aspectRatio(ratio).clip(RoundedCornerShape(18.dp))
-        if (bitmap == null) {
-            Box(preview.background(Color.White.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
-                com.sound.to.haptics.ui.apple.AppleSpinner(color = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(24.dp))
-            }
-        } else {
-            val shown = frames.getOrNull(frameIndex)?.takeIf { asVideo } ?: bitmap
-            Image(shown.asImageBitmap(), contentDescription = "Your lyrics card", modifier = preview)
-        }
-        if (failed) Text("Couldn't draw the picture.", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFFF453A), modifier = Modifier.padding(top = 8.dp))
-        Spacer(Modifier.height(14.dp))
-        if (request.canBeVideo) {
-            ShareSegments(listOf("Image", "Video"), if (asVideo) 1 else 0) { asVideo = it == 1 }
-            Spacer(Modifier.height(10.dp))
-        }
-        ShareSegments(ShareBackground.entries.map { it.label }, background.ordinal) { background = ShareBackground.entries[it] }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.08f)).padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = (screenH * DRAWER_SCREEN_SHARE).dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            "Share lyrics",
+            style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, fontWeight = FontWeight.Bold),
+            color = Color.White,
+            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp),
+        )
+        Spacer(Modifier.height(2.dp))
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Show logo", style = MaterialTheme.typography.bodyLarge, color = Color.White, modifier = Modifier.weight(1f))
-            com.sound.to.haptics.ui.apple.AppleSwitch(checked = showLogo, onCheckedChange = { showLogo = it })
-        }
-        Spacer(Modifier.height(10.dp))
-        GlassAction(
-            label = if (story) "Back to the card" else "Make it a story",
-            icon = if (story) Icons.AutoMirrored.Rounded.Undo else Icons.Rounded.PhoneIphone,
-            accent = false, enabled = image != null, modifier = Modifier.fillMaxWidth(),
-        ) { story = !story }
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                GlassAction(
-                    label = when { exporting -> "Saving…"; saved -> "Saved!"; else -> "Save" },
-                    icon = if (saved) Icons.Rounded.Check else Icons.Rounded.Download,
-                    accent = false, enabled = image != null && !exporting, modifier = Modifier.weight(1f),
-                ) {
-                    val drawn = image ?: return@GlassAction
-                    scope.launch {
-                        saved = if (asVideo) video()?.let { saveVideoToGallery(context, it, request.title) } == true else saveToGallery(context, drawn, request.title)
-                    }
+            Text(
+                "The lines you picked, laid out on a card with the cover.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.7f),
+                textAlign = TextAlign.Start,
+                modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+            )
+            SharePills(
+                options = listOf("Video", "Image"),
+                selectedIndex = if (asVideo && videoPossible) 0 else 1,
+                onSelect = { asVideo = it == 0 },
+                disabled = if (videoPossible) emptySet() else setOf(0),
+            )
+            if (asVideo && videoPossible) {
+                val choices = ShareBackground.entries
+                SharePills(
+                    options = choices.map { it.label },
+                    selectedIndex = choices.indexOf(background).coerceAtLeast(0),
+                    onSelect = { background = choices[it] },
+                    disabled = choices.withIndex().filter { (_, choice) -> choice != ShareBackground.GRADIENT && choice !in clips }.mapTo(HashSet()) { it.index },
+                )
+            }
+
+            val bitmap = image
+            val ratio = bitmap?.let { it.width.toFloat() / it.height } ?: (9f / 16f)
+            val preview = Modifier
+                .fillMaxWidth(0.92f)
+                .wrapContentWidth()
+                .height((screenH * PREVIEW_SCREEN_SHARE).dp)
+                .aspectRatio(ratio, matchHeightConstraintsFirst = true)
+                .clip(RoundedCornerShape(18.dp))
+            if (bitmap == null) {
+                Box(preview.background(Color.White.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
+                    AppleSpinner(color = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(26.dp))
+                }
+            } else if (clip != null) {
+                Box(preview, contentAlignment = Alignment.Center) {
+                    MotionArtworkVideo(video = clip, paused = false, onRendered = {}, modifier = Modifier.matchParentSize().blur(PREVIEW_BLUR))
+                    Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = CLIP_SCRIM)))
+                    CardPreview(painter, bitmap, timeline.takeIf { isVideo }, Modifier.matchParentSize())
+                    if (exporting) ExportSpinner(exportProgress)
+                }
+            } else {
+                Box(preview, contentAlignment = Alignment.Center) {
+                    CardPreview(painter, bitmap, timeline.takeIf { isVideo }, Modifier.matchParentSize())
+                    if (exporting) ExportSpinner(exportProgress)
                 }
             }
-            GlassAction(label = if (exporting) "Rendering…" else "Share", icon = Icons.Rounded.IosShare, accent = true, enabled = image != null && !exporting, modifier = Modifier.weight(1f)) {
-                val drawn = image ?: return@GlassAction
-                scope.launch {
-                    val uri = if (asVideo) {
-                        video()?.let { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) }
-                    } else {
-                        cacheForSharing(context, drawn)
-                    }
-                    if (uri == null) { failed = true; return@launch }
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = if (asVideo) "video/mp4" else "image/png"
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    context.startActivity(Intent.createChooser(send, "Share your lyrics"))
-                }
+
+            ShareAction(
+                label = if (story) "Convert to card" else "Convert to story",
+                icon = if (story) Icons.Rounded.Image else ImageVector.vectorResource(R.drawable.ic_instagram),
+                accent = false,
+                enabled = image != null,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { story = !story },
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(PlainFill)
+                    .toggleable(value = showLogo, role = Role.Switch, onValueChange = { showLogo = it; setCardLogo(context, it) })
+                    .padding(start = 18.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Show Sound To Haptics logo", style = MaterialTheme.typography.bodyLarge, color = Color.White, modifier = Modifier.weight(1f))
+                ShareSwitch(showLogo)
             }
+
+            if (failed) {
+                Text("Could not create the picture", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFFF453A), textAlign = TextAlign.Center)
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val progressing = exportProgress?.let { it > 0 } == true
+                ShareAction(
+                    label = "Save",
+                    icon = Icons.Rounded.Download,
+                    accent = false,
+                    enabled = image != null && !exporting && !saving,
+                    modifier = Modifier.weight(1f),
+                    saved = saved,
+                    savedLabel = "Saved!",
+                    busy = saving,
+                    busyLabel = if (progressing) "Save" else "Saving…",
+                    progress = if (saving) exportProgress else null,
+                    onClick = {
+                        val drawn = image
+                        if (drawn != null) {
+                            saved = false
+                            saving = true
+                            scope.launch {
+                                val done = try {
+                                    if (isVideo) {
+                                        val video = videoFile()
+                                        video != null && saveVideoToGallery(context, video, request.title)
+                                    } else {
+                                        saveToGallery(context, drawn, request.title)
+                                    }
+                                } finally {
+                                    saving = false
+                                }
+                                if (!done) failed = true
+                                saved = done
+                            }
+                        }
+                    },
+                )
+                ShareAction(
+                    label = "Share",
+                    icon = Icons.Rounded.IosShare,
+                    accent = true,
+                    enabled = image != null && !exporting && !saving,
+                    modifier = Modifier.weight(1f),
+                    busy = exporting && !saving,
+                    busyLabel = if (progressing) "Share" else "Saving…",
+                    progress = if (exporting && !saving) exportProgress else null,
+                    onClick = {
+                        val drawn = image
+                        if (drawn != null) {
+                            scope.launch {
+                                val send = if (isVideo) {
+                                    videoFile()?.let { shareVideoIntent(context, it) }
+                                } else {
+                                    cacheForSharing(context, drawn)?.let(::sendIntent)
+                                }
+                                if (send == null) {
+                                    failed = true
+                                    saved = false
+                                } else {
+                                    context.startActivity(Intent.createChooser(send, "Send your lyrics card"))
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+            Spacer(Modifier.height(4.dp))
         }
-        Spacer(Modifier.height(4.dp))
     }
 }
 
 @Composable
-fun GlassAction(label: String, icon: ImageVector, accent: Boolean, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val ink = if (accent) Color.Black else Color.White
-    val content: @Composable () -> Unit = {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = ink.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(label, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold), color = ink.copy(alpha = if (enabled) 1f else 0.4f), maxLines = 1)
+private fun SharePills(options: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit, disabled: Set<Int> = emptySet()) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .clip(Capsule())
+            .background(TRACK_FILL)
+            .padding(4.dp),
+    ) {
+        val segment = maxWidth / options.size.coerceAtLeast(1)
+        val x by animateDpAsState(segment * selectedIndex.coerceIn(0, options.lastIndex), spring(0.8f, Spring.StiffnessMediumLow), label = "shareSegment")
+        Row(
+            Modifier.fillMaxWidth().drawBehind {
+                drawRoundRect(PILL_FILL, topLeft = Offset(x.toPx(), 0f), size = Size(segment.toPx(), size.height), cornerRadius = CornerRadius(size.height / 2f))
+            },
+        ) {
+            options.forEachIndexed { index, label ->
+                Box(
+                    Modifier
+                        .width(segment)
+                        .clickable(enabled = index !in disabled, interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                            if (index != selectedIndex) onSelect(index)
+                        }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = if (index in disabled) 0.3f else 1f),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
         }
-    }
-    if (LocalLiquidGlass.current && isLiquidGlassSupported()) {
-        com.sound.to.haptics.ui.liquid.components.LiquidButton(
-            onClick = { if (enabled) onClick() },
-            backdrop = LocalAppBackdrop.current,
-            tint = if (accent) Color.White else Color.Unspecified,
-            surfaceColor = if (accent) Color.White else SOLID_GLASS,
-            modifier = modifier.height(56.dp),
-        ) { content() }
-    } else {
-        Box(
-            modifier
-                .height(56.dp)
-                .clip(Capsule())
-                .background(if (accent) Color.White else SOLID_GLASS)
-                .clickable(enabled = enabled, onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) { content() }
     }
 }
 
-private val SOLID_GLASS = Color(0xFF2C2C2E)
+@Composable
+private fun ShareAction(
+    label: String,
+    icon: ImageVector,
+    accent: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    saved: Boolean = false,
+    savedLabel: String? = null,
+    busy: Boolean = false,
+    busyLabel: String? = null,
+    progress: Int? = null,
+    onClick: () -> Unit,
+) {
+    val foreground = if (accent) Color.Black else Color.White
+    val state = when {
+        busy -> ActionState.BUSY
+        saved -> ActionState.SAVED
+        else -> ActionState.IDLE
+    }
+    val fill = if (accent) Color.White else PlainFill
+    Row(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(fill.copy(alpha = fill.alpha * if (enabled) 1f else 0.4f))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 15.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Crossfade(targetState = state, label = "shareAction") { now ->
+            Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                if (now == ActionState.BUSY) {
+                    if (progress != null && progress > 0) {
+                        CircularProgressIndicator(progress = { progress / 100f }, modifier = Modifier.size(17.dp), strokeWidth = 2.dp, color = foreground)
+                    } else {
+                        AppleSpinner(color = foreground, modifier = Modifier.size(17.dp))
+                    }
+                } else {
+                    Icon(if (now == ActionState.SAVED) Icons.Rounded.Check else icon, contentDescription = null, tint = foreground, modifier = Modifier.size(19.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = when (now) {
+                        ActionState.BUSY -> busyLabel ?: label
+                        ActionState.SAVED -> savedLabel ?: label
+                        ActionState.IDLE -> label
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.W700,
+                    color = foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (now == ActionState.BUSY && progress != null && progress > 0) {
+                    Spacer(Modifier.width(6.dp))
+                    Text("$progress%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = foreground)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShareSwitch(checked: Boolean) {
+    val position by animateFloatAsState(if (checked) 1f else 0f, spring(dampingRatio = 0.78f, stiffness = 700f), label = "shareSwitchThumb")
+    val track by animateColorAsState(if (checked) Color(0xFF30D158) else Color(0xFF8E8E93).copy(alpha = 0.36f), label = "shareSwitchTrack")
+    Box(Modifier.size(64.dp, 28.dp).clip(CircleShape).background(track), contentAlignment = Alignment.CenterStart) {
+        Box(
+            Modifier
+                .graphicsLayer { translationX = (2.dp + 20.dp * position).toPx() }
+                .size(40.dp, 24.dp)
+                .shadow(2.dp, CircleShape)
+                .background(Color.White, CircleShape),
+        )
+    }
+}
+
+private enum class ActionState { IDLE, BUSY, SAVED }
+
+@Composable
+private fun ExportSpinner(progress: Int? = null) {
+    Box(
+        modifier = Modifier.size(56.dp).clip(RoundedCornerShape(28.dp)).background(Color.Black.copy(alpha = 0.55f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (progress != null && progress > 0) {
+            CircularProgressIndicator(progress = { progress / 100f }, modifier = Modifier.size(36.dp), strokeWidth = 3.dp, color = Color.White)
+            Text("$progress%", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
+        } else {
+            AppleSpinner(color = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(26.dp))
+        }
+    }
+}
+
+@Composable
+private fun CardPreview(painter: LyricsCardPainter?, card: Bitmap, timeline: ShareTimeline?, modifier: Modifier) {
+    val description = "Your lyrics card"
+    if (painter == null || timeline == null) {
+        Image(bitmap = card.asImageBitmap(), contentDescription = description, modifier = modifier)
+        return
+    }
+    var elapsedNanos by remember(painter, timeline) { mutableLongStateOf(0L) }
+    LaunchedEffect(painter, timeline) {
+        val start = withFrameNanos { it }
+        val lengthNanos = ((timeline.durationMs + PREVIEW_REST_MS).coerceAtLeast(1L)) * 1_000_000L
+        while (true) withFrameNanos { elapsedNanos = (it - start) % lengthNanos }
+    }
+    val previewBitmap = remember(painter) { Bitmap.createBitmap(painter.width, painter.height, Bitmap.Config.ARGB_8888) }
+    Canvas(modifier.semantics { contentDescription = description }) {
+        painter.render(timeline.trackMsAt(elapsedNanos / 1000L), previewBitmap)
+        drawImage(
+            image = previewBitmap.asImageBitmap(),
+            dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+            filterQuality = FilterQuality.Low,
+        )
+    }
+}
+
+private fun sendIntent(uri: Uri) = Intent(Intent.ACTION_SEND)
+    .setType(IMAGE_MIME)
+    .putExtra(Intent.EXTRA_STREAM, uri)
+    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+
+private suspend fun cacheForSharing(context: Context, bitmap: Bitmap): Uri? = withContext(Dispatchers.IO) {
+    runCatching {
+        val file = File(File(context.cacheDir, SHARE_FOLDER).apply { mkdirs() }, LYRICS_FILE_NAME)
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }.getOrNull()
+}
+
+private suspend fun saveToGallery(context: Context, bitmap: Bitmap, label: String): Boolean = withContext(Dispatchers.IO) {
+    val name = "$LYRICS_FILE_PREFIX-${label.replace(' ', '-').lowercase(Locale.ROOT)}.png"
+    runCatching {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(MediaStore.Images.Media.MIME_TYPE, IMAGE_MIME)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Sound To Haptics")
+        }
+        val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("no row")
+        context.contentResolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } ?: error("no stream")
+        true
+    }.getOrDefault(false)
+}
+
+private fun cardLogo(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_LOGO, true)
+
+private fun setCardLogo(context: Context, on: Boolean) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_LOGO, on).apply()
+
+private const val CARD_FULL = "Card is full"
+private const val SHARE_TAIL_MS = 600L
+private const val SHARE_LINE_FALLBACK_MS = 5_000L
+private const val SHARE_LINE_MAX_MS = 9_000L
+private const val MAX_GAP_SHARE_MS = 20_000L
+private const val DRAWER_SCREEN_SHARE = 0.92f
+private const val PREVIEW_SCREEN_SHARE = 0.3f
+private const val PREVIEW_REST_MS = 1_200L
+private const val CLIP_SCRIM = 0.4f
+private val PREVIEW_BLUR = 10.dp
+private val PlainFill = Color.White.copy(alpha = 0.10f)
+private val TRACK_FILL = Color(0xFF767680).copy(alpha = 0.24f)
+private val PILL_FILL = Color(0xFF636366)
+private const val SHARE_FOLDER = "shared"
+private const val LYRICS_FILE_NAME = "lyrics.png"
+private const val LYRICS_FILE_PREFIX = "sound-to-haptics-lyrics"
+private const val IMAGE_MIME = "image/png"
+private const val PREFS = "lyrics_share"
+private const val KEY_LOGO = "card_logo"

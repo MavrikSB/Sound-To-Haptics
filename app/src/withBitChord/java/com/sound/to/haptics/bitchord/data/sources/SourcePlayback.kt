@@ -20,16 +20,18 @@ object SourcePlayback {
         stem: String,
         title: String,
         artist: String,
+        album: String?,
         durationMs: Long,
         ceilingKbps: Int,
         forDownload: Boolean,
         budgetMs: Long,
+        onFound: () -> Unit = {},
     ): Fetched? {
         val request = SourceResolver.requestFor(ceilingKbps)
         if (request !is StreamRequest.Lossless || durationMs <= 0L || title.isBlank()) return null
         val sources = SourceRegistry.active(forDownload)
         if (sources.isEmpty()) return null
-        val target = TrackMatcher.Target(title, artist, (durationMs / 1000).toInt())
+        val target = TrackMatcher.Target(title, artist, (durationMs / 1000).toInt(), album)
         return try {
             val stream = withTimeoutOrNull(budgetMs + BACKSTOP_MS) {
                 SourceResolver.forDownload(
@@ -41,6 +43,7 @@ object SourcePlayback {
                     budgetMs = budgetMs,
                 )
             } ?: return null
+            onFound()
             val source = stream.sourceConfigId?.let(SourceRegistry::config)?.displayName ?: "Source"
             Fetched(SourceFiles.download(stream, dir, stem), stream.format, source)
         } catch (e: CancellationException) {

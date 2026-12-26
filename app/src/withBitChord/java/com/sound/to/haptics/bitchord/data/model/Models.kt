@@ -307,7 +307,10 @@ private fun HomeShelf.browseKeys(): Set<String> = items.mapNotNullTo(HashSet()) 
 data class HomeFeed(
     val shelves: List<HomeShelf>,
     val continuation: String?,
+    val chips: List<HomeChip> = emptyList(),
 )
+
+data class HomeChip(val title: String, val params: String)
 
 data class MoodGenreSection(
     val title: String,

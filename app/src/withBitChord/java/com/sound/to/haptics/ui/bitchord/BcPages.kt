@@ -110,6 +110,9 @@ class BcHomeActions(
     val onTopPick: (com.sound.to.haptics.bitchord.data.model.TopPick, String) -> Unit = { _, _ -> },
     val onMood: (com.sound.to.haptics.bitchord.data.model.TopPickMood, String) -> Unit = { _, _ -> },
     val onTrackMenu: (BitChordSongItem) -> Unit = {},
+    val onOpenPlaylists: () -> Unit = {},
+    val onChristmas: () -> Unit = {},
+    val onChip: (com.sound.to.haptics.bitchord.data.model.HomeChip?) -> Unit = {},
 )
 
 private fun HomeTileItem.asSong() = videoId?.let {
@@ -162,9 +165,14 @@ fun BcHomePage(
         }
     }
     var showMoods by remember { mutableStateOf(false) }
+    val holiday by com.sound.to.haptics.ui.Holidays.christmas.collectAsState()
+    var snowBurst by remember { mutableIntStateOf(0) }
     val prefs = com.sound.to.haptics.settings.AppSettings.state.collectAsState().value
-    val shelves = remember(browse.homeShelves, prefs.hideHomeVideos) {
-        if (!prefs.hideHomeVideos) {
+    LaunchedEffect(browse.homeShelves) {
+        if (browse.homeShelves.isNotEmpty()) com.sound.to.haptics.ui.settings.HomeSections.seen.value = browse.homeShelves.map { it.title }.distinct()
+    }
+    val arranged = remember(browse.homeShelves, prefs.hideHomeVideos, prefs.homeHidden, prefs.homeOrder) {
+        val base = if (!prefs.hideHomeVideos) {
             browse.homeShelves
         } else {
             browse.homeShelves.mapNotNull { shelf ->
@@ -172,7 +180,10 @@ fun BcHomePage(
                 if (kept.isEmpty()) null else shelf.copy(items = kept)
             }
         }
+        com.sound.to.haptics.ui.settings.HomeSections.arrange(base, prefs) { it.title }
     }
+    val speedDial = if (prefs.homeSpeedDial) arranged.firstOrNull { com.sound.to.haptics.ui.settings.HomeSections.isSpeedDial(it.title) } else null
+    val shelves = if (speedDial == null) arranged else arranged.filter { it !== speedDial }
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
@@ -186,7 +197,7 @@ fun BcHomePage(
                 Modifier.fillMaxWidth().padding(horizontal = PAGE_GUTTER).padding(top = 12.dp, bottom = 22.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BcWordmark(height = logoHeight)
+                if (holiday) FestiveWordmark(logoHeight) { snowBurst++; actions.onChristmas() } else BcWordmark(height = logoHeight)
                 Spacer(Modifier.weight(1f))
             }
         }
@@ -205,6 +216,24 @@ fun BcHomePage(
                 }
             }
         }
+
+        if (!prefs.hideHomeChips && browse.homeChips.isNotEmpty()) {
+            item(key = "chips") { HomeChipRow(browse.homeChips, browse.selectedHomeChip, actions.onChip) }
+        }
+        if (browse.selectedHomeChip != null && !prefs.hideHomeChips) {
+            val narrowed = browse.homeChipShelves
+            if (narrowed == null) {
+                items(3, key = { "chip-skeleton:$it" }) { SkeletonShelf() }
+            } else {
+                itemsIndexed(narrowed, key = { i, shelf -> "chip:$i:${shelf.title}" }) { _, shelf -> HomeShelf(shelf, activeVideoId, isPlaying, actions) }
+                if (narrowed.isEmpty()) item(key = "chip-empty") {
+                    BcMessageState(icon = BitChordIcons.MusicNote, title = "Nothing here yet", body = "", actionLabel = "Try again", onAction = { actions.onChip(browse.selectedHomeChip) })
+                }
+            }
+            return@LazyColumn
+        }
+
+        if (speedDial != null) item(key = "speed-dial") { SpeedDialGrid(speedDial, activeVideoId, isPlaying, actions) }
 
         val picks = browse.topPicks
         if (!prefs.hideTopPicks) when {
@@ -229,11 +258,11 @@ fun BcHomePage(
             items(2, key = { "skeleton:$it" }) { SkeletonShelf() }
         }
 
-        item(key = "playlists") {
+        if (com.sound.to.haptics.ui.settings.HomeSections.PLAYLISTS !in prefs.homeHidden) item(key = "playlists") {
             val webDav by com.sound.to.haptics.bitchord.data.remote.MusicServers.webDav.collectAsState()
             val smb by com.sound.to.haptics.bitchord.data.remote.MusicServers.smb.collectAsState()
             Column(Modifier.padding(bottom = 26.dp)) {
-                BcSectionHeader("Your playlists")
+                BcSectionHeader("Your playlists", onShowAll = actions.onOpenPlaylists)
                 ShelfRow(contentPadding = PaddingValues(horizontal = PAGE_GUTTER), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     item(key = "liked") {
                         BcShelfCard(title = "Liked Music", subtitle = "Auto playlist", thumbnailUrl = null, onClick = actions.onOpenLiked, art = { LikedMusicArt() })
@@ -280,6 +309,39 @@ fun BcHomePage(
             )
         }
     }
+    if (holiday) com.sound.to.haptics.ui.Snowfall(snowBurst)
+}
+
+@Composable
+private fun HomeChipRow(
+    chips: List<com.sound.to.haptics.bitchord.data.model.HomeChip>,
+    selected: com.sound.to.haptics.bitchord.data.model.HomeChip?,
+    onSelect: (com.sound.to.haptics.bitchord.data.model.HomeChip?) -> Unit,
+) {
+    val tap = rememberTap()
+    androidx.compose.foundation.lazy.LazyRow(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+        contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(chips) { chip ->
+            val on = chip == selected
+            val ink = MaterialTheme.colorScheme.onSurface
+            val fill by androidx.compose.animation.animateColorAsState(if (on) ink else ink.copy(alpha = 0.1f), label = "chipFill")
+            val label by androidx.compose.animation.animateColorAsState(if (on) MaterialTheme.colorScheme.surface else ink, label = "chipLabel")
+            Box(
+                Modifier
+                    .height(34.dp)
+                    .clip(CircleShape)
+                    .background(fill)
+                    .clickable { tap(); onSelect(if (on) null else chip) }
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(chip.title, style = MaterialTheme.typography.labelLarge, color = label, maxLines = 1)
+            }
+        }
+    }
 }
 
 @Composable
@@ -319,7 +381,7 @@ private fun RecentShelf(
 }
 
 @Composable
-fun BcHomeTopButtons(accountName: String?, accountAvatar: String?, onSearch: () -> Unit, onAccount: () -> Unit, modifier: Modifier = Modifier) {
+fun BcHomeTopButtons(accountName: String?, accountAvatar: String?, onLibrary: () -> Unit, onSearch: () -> Unit, onAccount: () -> Unit, modifier: Modifier = Modifier) {
     val logoHeight = with(androidx.compose.ui.platform.LocalDensity.current) { (MaterialTheme.typography.displayLarge.fontSize * 0.9f).toDp() }
     Row(
         modifier
@@ -328,6 +390,7 @@ fun BcHomeTopButtons(accountName: String?, accountAvatar: String?, onSearch: () 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BcGlassActionGroup {
+            BcGroupIcon(BitChordIcons.Library, "Library", onLibrary)
             BcGroupIcon(BitChordIcons.Search, "Search", onSearch)
             Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                 AccountBadge(accountName, accountAvatar, onClick = onAccount)
@@ -394,6 +457,55 @@ private fun HomeShelf(shelf: HomeShelfItem, activeVideoId: String?, isPlaying: B
 }
 
 @Composable
+private fun SpeedDialGrid(shelf: HomeShelfItem, activeVideoId: String?, isPlaying: Boolean, actions: BcHomeActions) {
+    val songs = remember(shelf) { shelf.items.mapNotNull { it.asSong() } }
+    Column(Modifier.padding(bottom = 26.dp)) {
+        BcSectionHeader(shelf.title, shelf.subtitle)
+        Column(Modifier.padding(horizontal = PAGE_GUTTER), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            shelf.items.take(9).chunked(3).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { tile ->
+                        val current = tile.videoId != null && tile.videoId == activeVideoId
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable {
+                                    val index = songs.indexOfFirst { it.videoId == tile.videoId }
+                                    if (tile.videoId != null && index >= 0) actions.onPlayFrom(songs, index, shelf.title) else actions.onOpenTile(tile)
+                                },
+                        ) {
+                            coil.compose.AsyncImage(
+                                model = tile.thumbnailUrl,
+                                contentDescription = null,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.matchParentSize(),
+                            )
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f))),
+                            )
+                            Text(
+                                tile.title,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (current && isPlaying) GlassAccentRed else Color.White,
+                                maxLines = 2,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+                            )
+                        }
+                    }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SkeletonCard() {
     Column(Modifier.width(SHELF_CARD_WIDTH)) {
         SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(1f))
@@ -435,6 +547,9 @@ fun BcSearchPage(
     BackHandler(onBack = onClose)
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    fun dismissKeyboard() { keyboard?.hide(); focusManager.clearFocus() }
     Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
         Text(
@@ -491,7 +606,7 @@ fun BcSearchPage(
                             thumbnailUrl = recent.thumbnailUrl,
                             isCurrent = recent.id == activeVideoId,
                             isPlaying = isPlaying,
-                            onClick = { onRecent(recent) },
+                            onClick = { dismissKeyboard(); onRecent(recent) },
                         )
                     }
                 }
@@ -526,7 +641,7 @@ fun BcSearchPage(
                         duration = song.durationLabel(),
                         isCurrent = song.videoId == activeVideoId,
                         isPlaying = isPlaying,
-                        onClick = { onPlay(results, index) },
+                        onClick = { dismissKeyboard(); onPlay(results, index) },
                     )
                 }
             }
@@ -535,7 +650,7 @@ fun BcSearchPage(
                 item(key = "albums") {
                     LazyRow(contentPadding = PaddingValues(horizontal = PAGE_GUTTER), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         items(albums, key = { "album:${it.browseId}" }) { album ->
-                            BcShelfCard(title = album.title, subtitle = album.subtitle, thumbnailUrl = album.thumbnailUrl, onClick = { onOpenBrowse(album) })
+                            BcShelfCard(title = album.title, subtitle = album.subtitle, thumbnailUrl = album.thumbnailUrl, onClick = { dismissKeyboard(); onOpenBrowse(album) })
                         }
                     }
                 }
@@ -642,6 +757,7 @@ fun BcCollectionPage(
     }
     val ordered = remember(tracks, sort) { tracks.sortedFor(sort) }
     val listBackdrop = com.sound.to.haptics.ui.liquid.backdrop.backdrops.rememberLayerBackdrop()
+    val pageBackdrop = com.sound.to.haptics.ui.liquid.backdrop.backdrops.rememberLayerBackdrop()
     val shown = remember(ordered, query) { ordered.matching(query) }
     val listState = rememberLazyListState()
     val density = LocalDensity.current
@@ -667,9 +783,14 @@ fun BcCollectionPage(
     val pageTop = androidx.compose.ui.graphics.lerp(artEdge, if (darkPage) Color.Black else Color.White, if (darkPage) 0.3f else 0.6f)
     val pageBottom = androidx.compose.ui.graphics.lerp(artEdge, if (darkPage) Color.Black else Color.White, if (darkPage) 0.78f else 0.88f)
     Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().layerBackdrop(listBackdrop)) {
+        Box(Modifier.fillMaxSize().layerBackdrop(pageBackdrop).background(Brush.verticalGradient(listOf(pageTop, pageBottom)))) {
+            com.sound.to.haptics.ui.SnowBackground()
+        }
+        androidx.compose.runtime.CompositionLocalProvider(com.sound.to.haptics.ui.theme.LocalGlassRenderer provides remember(pageBackdrop) { com.sound.to.haptics.ui.liquid.LiquidGlassRenderer(pageBackdrop) }) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().then(Modifier.layerBackdrop(listBackdrop)).background(Brush.verticalGradient(listOf(pageTop, pageBottom))),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomInset + 24.dp),
         ) {
             item(key = "hero") {
@@ -824,6 +945,8 @@ fun BcCollectionPage(
                     },
                 )
             }
+        }
+        }
         }
 
         val topBlur = rememberTopBlurEnabled()

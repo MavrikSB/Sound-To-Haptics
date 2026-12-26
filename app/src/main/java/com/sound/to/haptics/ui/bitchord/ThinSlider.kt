@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -43,6 +44,9 @@ fun ThinSlider(
     inactiveColor: Color = Color.White.copy(alpha = 0.26f),
     vibrant: Boolean = false,
     loading: Boolean = false,
+    mixPulse: MixPulse? = null,
+    transitionWindow: ClosedFloatingPointRange<Float>? = null,
+    markerColor: Color = Color.White.copy(alpha = 0.5f),
 ) {
     var dragging by remember { mutableStateOf(false) }
     var shownLoading by remember { mutableStateOf(loading) }
@@ -57,6 +61,15 @@ fun ThinSlider(
             shownLoading = false
         }
     }
+    var shownWindow by remember { mutableStateOf(transitionWindow) }
+    LaunchedEffect(transitionWindow) {
+        if (transitionWindow != null) shownWindow = transitionWindow
+    }
+    val windowAlpha by animateFloatAsState(
+        targetValue = if (transitionWindow != null) 1f else 0f,
+        animationSpec = tween(durationMillis = WINDOW_FADE_MS, easing = FastOutSlowInEasing),
+        label = "transitionWindowAlpha",
+    )
     val fillFactor by animateFloatAsState(
         targetValue = if (shownLoading) 0f else 1f,
         animationSpec = tween(durationMillis = MORPH_MS, easing = FastOutSlowInEasing),
@@ -109,10 +122,35 @@ fun ThinSlider(
         ) {
             val radius = CornerRadius(size.height / 2f)
             drawRoundRect(color = inactiveColor, cornerRadius = radius)
-            val filled = size.width * value.coerceIn(0f, 1f) * fillFactor
+            shownWindow?.takeIf { windowAlpha > 0f }?.let { window ->
+                val from = size.width * window.start
+                val to = size.width * window.endInclusive
+                val span = to - from
+                if (span > 0f) {
+                    val feather = (span * WINDOW_FEATHER_SHARE)
+                        .coerceIn(WINDOW_FEATHER_MIN.toPx(), WINDOW_FEATHER_MAX.toPx())
+                        .coerceAtMost(span / 2f)
+                    val f = feather / span
+                    val full = markerColor.alpha * windowAlpha
+                    val ramp = (0..WINDOW_FEATHER_STEPS).map { step ->
+                        val t = step / WINDOW_FEATHER_STEPS.toFloat()
+                        t to markerColor.copy(alpha = full * t * t * (3f - 2f * t))
+                    }
+                    val stops = ramp.map { (t, c) -> f * t to c } + ramp.reversed().map { (t, c) -> 1f - f * t to c }
+                    drawRoundRect(
+                        brush = androidx.compose.ui.graphics.Brush.horizontalGradient(colorStops = stops.toTypedArray(), startX = from, endX = to),
+                        size = size,
+                        cornerRadius = radius,
+                    )
+                }
+            }
+            val cover = if (dragging) 0f else mixPulse?.cover ?: 0f
+            val base = value.coerceIn(0f, 1f)
+            val filled = size.width * (base + (1f - base) * cover) * fillFactor
             if (filled > 0f) {
+                val alpha = if (dragging) activeColor.alpha else mixPulse?.alpha(activeColor.alpha) ?: activeColor.alpha
                 drawRoundRect(
-                    color = activeColor,
+                    color = activeColor.copy(alpha = alpha),
                     size = Size(filled.coerceAtLeast(size.height * fillFactor).coerceAtMost(size.width), size.height),
                     cornerRadius = radius,
                 )
@@ -134,6 +172,11 @@ fun ThinSlider(
 }
 
 private const val MORPH_MS = 450
+private const val WINDOW_FEATHER_SHARE = 0.4f
+private val WINDOW_FEATHER_MIN = 6.dp
+private val WINDOW_FEATHER_MAX = 40.dp
+private const val WINDOW_FEATHER_STEPS = 6
+private const val WINDOW_FADE_MS = 500
 private const val LOADING_MIN_MS = 600L
 private const val SHEEN_BAND_FRACTION = 0.34f
 
@@ -163,3 +206,57 @@ private fun LoadingSheen(height: Dp, color: Color) {
         )
     }
 }
+
+class MixPulse internal constructor() {
+    internal val coverAnim = androidx.compose.animation.core.Animatable(0f)
+    internal val depthAnim = androidx.compose.animation.core.Animatable(0f)
+    internal var level by androidx.compose.runtime.mutableFloatStateOf(0f)
+    internal var phase = 0.0
+
+    val cover: Float get() = coverAnim.value
+
+    fun alpha(fullAlpha: Float, restShare: Float = PULSE_REST): Float {
+        val rest = fullAlpha * restShare
+        val pulsed = rest + (fullAlpha - rest) * level
+        return fullAlpha + (pulsed - fullAlpha) * depthAnim.value
+    }
+}
+
+@Composable
+fun rememberMixPulse(beatMs: Float?, playing: Boolean, enabled: Boolean): MixPulse {
+    val pulse = remember { MixPulse() }
+    val active = beatMs != null
+    val beat by rememberUpdatedState(beatMs)
+    LaunchedEffect(active, playing, enabled) {
+        kotlinx.coroutines.coroutineScope {
+            launch { pulse.coverAnim.animateTo(if (active) 1f else 0f, tween(COVER_MS, easing = FastOutSlowInEasing)) }
+            launch { pulse.depthAnim.animateTo(if (active && playing && enabled) 1f else 0f, tween(PULSE_FADE_MS, easing = FastOutSlowInEasing)) }
+            if (!enabled) return@coroutineScope
+            var last = System.nanoTime()
+            while ((active && playing) || pulse.depthAnim.value > 0f) {
+                androidx.compose.runtime.withFrameNanos {
+                    val now = System.nanoTime()
+                    val dt = (now - last).coerceIn(0L, MAX_FRAME_NANOS)
+                    last = now
+                    val beatNanos = beat?.takeIf { it > 0f }?.let { it * 1_000_000.0 } ?: BREATH_NANOS
+                    var phase = pulse.phase + dt / beatNanos
+                    phase -= kotlin.math.floor(phase)
+                    pulse.phase = phase
+                    pulse.level = beatShape(phase.toFloat())
+                }
+            }
+        }
+    }
+    return pulse
+}
+
+private fun beatShape(phase: Float): Float {
+    val c = 0.5f + 0.5f * kotlin.math.cos(2f * kotlin.math.PI.toFloat() * phase)
+    return c * c
+}
+
+private const val COVER_MS = 700
+private const val PULSE_FADE_MS = 900
+private const val PULSE_REST = 0.1f
+private const val BREATH_NANOS = 1_800_000_000.0
+private const val MAX_FRAME_NANOS = 100_000_000L

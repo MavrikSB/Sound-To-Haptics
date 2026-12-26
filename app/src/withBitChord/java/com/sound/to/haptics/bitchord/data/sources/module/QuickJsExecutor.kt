@@ -11,7 +11,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -36,7 +35,7 @@ internal object QuickJsExecutor {
         synchronized(engineLock) { pools.containsKey(moduleId) }
 
     private val syncHttpClient by lazy {
-        OkHttpClient.Builder()
+        com.sound.to.haptics.bitchord.data.Http.transportClient.newBuilder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .build()

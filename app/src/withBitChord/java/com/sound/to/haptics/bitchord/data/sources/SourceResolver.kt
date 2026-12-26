@@ -43,6 +43,7 @@ object SourceResolver {
                 requireSharedArtist = sharedArtist,
                 driftSec = driftSec,
                 checkFileLength = true,
+                looseLength = true,
                 refine = { _, stream -> keep(stream) },
                 timeoutMs = budgetMs,
             )
@@ -59,6 +60,7 @@ object SourceResolver {
                     requireSharedArtist = sharedArtist,
                     driftSec = driftSec,
                     checkFileLength = true,
+                    looseLength = true,
                 )?.let { keep(it) }
             }
         }
@@ -115,6 +117,7 @@ object SourceResolver {
         requireSharedArtist: Boolean = false,
         driftSec: Int = UPGRADE_DRIFT_SEC,
         checkFileLength: Boolean = false,
+        looseLength: Boolean = false,
         refine: suspend (MusicSource, SourceStream) -> SourceStream? = { _, stream -> stream },
         timeoutMs: Long? = null,
         accept: (MusicSource, SourceStream) -> Boolean = { _, _ -> true },
@@ -133,6 +136,7 @@ object SourceResolver {
                         requireSharedArtist,
                         driftSec,
                         checkFileLength,
+                        looseLength,
                     )?.let { refine(source, it) }
                 }
             }
@@ -178,16 +182,30 @@ object SourceResolver {
         requireSharedArtist: Boolean = false,
         driftSec: Int = UPGRADE_DRIFT_SEC,
         checkFileLength: Boolean = false,
+        looseLength: Boolean = false,
     ): SourceStream? {
+        val strict = strictLength && target.durationSec != null
+        suspend fun open(matches: List<Song>, lengthSec: Int) = streamBest(
+            source,
+            matches,
+            target,
+            request,
+            sameLengthSec = if (strict) maxOf(SAME_RECORDING_SEC, lengthSec) else SAME_RECORDING_SEC,
+            compareRows = waitForAll,
+            checkFileLength = checkFileLength,
+            slackSec = lengthSec,
+        )
+        var offLength = emptyList<Song>()
         for (query in TrackMatcher.queries(target)) {
             val candidates = attempt(source) {
                 source.search(query, limit = MATCH_CANDIDATES, waitForAll = waitForAll, request = request)
             } ?: return null
-            val strict = strictLength && target.durationSec != null
             var matches = TrackMatcher.ranked(candidates, target)
             if (requireSharedArtist) {
                 matches = matches.filter { TrackMatcher.sharesArtist(target.artist, it.artist) }
             }
+            val sameLength = if (strict) matches.filter { TrackMatcher.withinSeconds(it, target, driftSec) } else emptyList()
+            if (sameLength.isNotEmpty()) return open(sameLength, driftSec)
             if (source.kind == SourceKind.JIOSAAVN && TrackMatcher.hasConflictingAlbums(matches, target)) {
                 val canonical = TrackMatcher.uniquelyMostCreditedCloseMatch(matches, target)
                 if (canonical == null) {
@@ -197,29 +215,18 @@ object SourceResolver {
                 matches = listOf(canonical)
             }
             if (strict) {
-                val (sameLength, otherLength) = matches.partition { TrackMatcher.withinSeconds(it, target, driftSec) }
-                if (otherLength.isNotEmpty()) {
-                    TrackLog.d(
-                        TAG,
-                        "${source.displayName}: ${otherLength.size} match(es) for '${target.title}' outside " +
-                            "±${driftSec}s of ${target.durationSec}s",
-                    )
+                TrackLog.d(TAG, "${source.displayName}: ${matches.size} match(es) for '${target.title}' outside ±${driftSec}s of ${target.durationSec}s")
+                if (looseLength && offLength.isEmpty()) {
+                    offLength = matches
+                        .filter { TrackMatcher.sameTitle(it, target) && TrackMatcher.withinSeconds(it, target, TrackMatcher.DURATION_LIMIT_SEC) }
+                        .sortedBy { TrackMatcher.secondsApart(it, target) }
                 }
-                matches = sameLength
+                continue
             }
             if (matches.isEmpty()) continue
-            return streamBest(
-                source,
-                matches,
-                target,
-                request,
-                sameLengthSec = if (strict) maxOf(SAME_RECORDING_SEC, driftSec) else SAME_RECORDING_SEC,
-                compareRows = waitForAll,
-                checkFileLength = checkFileLength,
-                slackSec = driftSec,
-            )
+            return open(matches, driftSec)
         }
-        return null
+        return if (offLength.isEmpty()) null else open(offLength, TrackMatcher.DURATION_LIMIT_SEC)
     }
 
     internal fun preferred(

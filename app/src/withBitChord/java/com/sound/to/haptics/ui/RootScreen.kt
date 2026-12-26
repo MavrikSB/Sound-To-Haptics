@@ -180,6 +180,7 @@ fun RootScreen() {
                         onSignIn = { navigateTo(BITCHORD_TAB_INDEX); bitChordViewModel.beginLogin() },
                         onSignOut = bitChordViewModel::signOut,
                         audioSessionId = bitChordViewModel::audioSessionId,
+                        outputDevice = bitChordViewModel::routedOutput,
                     )
                     else -> debugViewModel?.let { DebugToolsScreen(it) }
                 }
@@ -232,7 +233,6 @@ fun RootScreen() {
                         backdrop = rootBackdrop,
                     )
                 }
-                PcPromptHost()
                 CompositionLocalProvider(LocalAppBackdrop provides rootBackdrop) { GlassOverlayHost() }
             }
 

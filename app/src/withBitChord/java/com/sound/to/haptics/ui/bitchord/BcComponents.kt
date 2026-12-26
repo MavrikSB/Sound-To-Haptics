@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -185,8 +186,9 @@ fun BcShelfCard(
     val tap = rememberTap()
     val interaction = remember { MutableInteractionSource() }
     Column(
-        modifier = modifier
+        modifier = Modifier
             .width(SHELF_CARD_WIDTH)
+            .then(modifier)
             .pressScale(interaction, pressedScale = 0.96f)
             .clickable(interactionSource = interaction, indication = null) { tap(); onClick() },
         horizontalAlignment = if (circle) Alignment.CenterHorizontally else Alignment.Start,
@@ -626,5 +628,25 @@ fun LikedMusicArt(modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         Icon(BitChordIcons.StarFilled, contentDescription = null, tint = Color.White, modifier = Modifier.size(52.dp))
+    }
+}
+
+@Composable
+fun BcMixArtwork(
+    url: String?,
+    modifier: Modifier = Modifier,
+    px: Int = 544,
+    shape: androidx.compose.ui.graphics.Shape = CARD_CORNER,
+    border: Boolean = true,
+    mini: Boolean = false,
+) {
+    val blend by com.sound.to.haptics.haptics.AutoMix.state.collectAsState()
+    val settings by com.sound.to.haptics.settings.AppSettings.state.collectAsState()
+    val next = blend?.takeIf { if (mini) settings.automixMiniArtTransition else settings.automixArtTransition }
+    Box(modifier) {
+        BcArtwork(url, Modifier.matchParentSize(), px, shape, border)
+        if (next != null) {
+            BcArtwork(next.artwork as? String, Modifier.matchParentSize().graphicsLayer { alpha = next.progress }, px, shape, border)
+        }
     }
 }

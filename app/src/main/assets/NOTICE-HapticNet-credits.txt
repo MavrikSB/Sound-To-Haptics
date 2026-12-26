@@ -1,0 +1,254 @@
+Credits for the haptics model
+The model was trained on the music and sounds below. Songs were shortened to 90 seconds, converted to mono and separated into stems. The authors do not endorse this app.
+Format: title | artist | licence | link | licence text
+
+SOUNDS AND RHYTHMS
+MuseScore_General soundfont 0.2 | FluidR3 by Frank Wen, Copyright (c) 2000-02; FluidR3Mono by Michael Cowgill, Copyright (c) 2014-17; MuseScore_General by S. Christian Collins, Copyright (c) 2018-19; Temple Blocks by Ethan Winer, Copyright (c) 2002; Drumline Cymbals by Michael Schorsch, Copyright (c) 2016 | MIT | https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/ | https://opensource.org/license/mit
+Groove MIDI Dataset | Google Magenta | CC BY 4.0 | https://magenta.tensorflow.org/datasets/groove | https://creativecommons.org/licenses/by/4.0/
+Expanded Groove MIDI Dataset (E-GMD) v1.0.0, drum recordings; excerpts, mono 22050 Hz | Google LLC (L. Callender, C. Hawthorne, J. Engel) | CC BY 4.0 | https://magenta.tensorflow.org/datasets/e-gmd | https://creativecommons.org/licenses/by/4.0/
+Virtuosity Drums | performed by Austin McMahon, recorded at Virtuosity Musical Instruments (Boston), extra percussion from VSCO 2 Pro and Karoryfer, published by sfzinstruments | CC0 1.0 | https://github.com/sfzinstruments/virtuosity_drums | https://creativecommons.org/publicdomain/zero/1.0/
+Versilian Community Sample Library (VCSL) | Versilian Studios LLC | CC0 1.0 | https://github.com/sgossner/VCSL | https://creativecommons.org/publicdomain/zero/1.0/
+Sonic Pi samples | Uwe Zahn (Arovane), The Black Dog and freesound.org contributors | CC0 1.0 | https://github.com/sonic-pi-net/sonic-pi/tree/dev/etc/samples | https://creativecommons.org/publicdomain/zero/1.0/
+
+SONGS
+(He's Got) Nobby Style | Crazy Quilt Bouquet | CC BY-SA 3.0 | https://www.jamendo.com/track/901684 | https://creativecommons.org/licenses/by-sa/3.0/
+-soul x dj viczta | viczta | CC BY-SA 3.0 | https://www.jamendo.com/track/1329038 | https://creativecommons.org/licenses/by-sa/3.0/
+03.Parfois jy pense | Linstable Officiel | CC BY 3.0 | https://www.jamendo.com/track/1396263 | https://creativecommons.org/licenses/by/3.0/
+07 Uy! amores | Sobrinos de Gianni | CC BY-SA 3.0 | https://www.jamendo.com/track/1201982 | https://creativecommons.org/licenses/by-sa/3.0/
+09 Dawn | Ryan Little | CC BY 3.0 | https://www.jamendo.com/track/1231043 | https://creativecommons.org/licenses/by/3.0/
+12 Slow emotions | St Adam | CC BY 3.0 | https://www.jamendo.com/track/1256689 | https://creativecommons.org/licenses/by/3.0/
+1Girl1Pitcher (ver.29) | Omega9 | CC BY-SA 3.0 | https://www.jamendo.com/track/1113078 | https://creativecommons.org/licenses/by-sa/3.0/
+3men2 y El Bory - Ella Me Tiene Loco | Vaina Dura | CC BY-SA 3.0 | https://www.jamendo.com/track/1239105 | https://creativecommons.org/licenses/by-sa/3.0/
+A la mémoire des poissons rouges | Arnoldsrecords | CC BY-SA 3.0 | https://www.jamendo.com/track/1252241 | https://creativecommons.org/licenses/by-sa/3.0/
+A Memory | Aufklarung | CC BY-SA 3.0 | https://www.jamendo.com/track/951887 | https://creativecommons.org/licenses/by-sa/3.0/
+A Rough Dub | King Dubby | CC BY-SA 2.0 | https://www.jamendo.com/track/996099 | https://creativecommons.org/licenses/by-sa/2.0/
+Adore - feat. Linde Sagen | Sweden House Project | CC BY-SA 3.0 | https://www.jamendo.com/track/1036656 | https://creativecommons.org/licenses/by-sa/3.0/
+ADRIAN SANCHEZ dub selector xperience track 12 | Adrian Sanchez DJ | CC BY-SA 3.0 | https://www.jamendo.com/track/338502 | https://creativecommons.org/licenses/by-sa/3.0/
+Adventure (Kugonza War Child) - Pop Reggae Piano | Kugonza war child | CC BY 3.0 | https://www.jamendo.com/track/2273509 | https://creativecommons.org/licenses/by/3.0/
+All Around | MoOt | CC BY 3.0 | https://www.jamendo.com/track/1093724 | https://creativecommons.org/licenses/by/3.0/
+All I see is white | The House of the Old Boat | CC BY-SA 3.0 | https://www.jamendo.com/track/926177 | https://creativecommons.org/licenses/by-sa/3.0/
+all i want | The Bad Bastards | CC BY-SA 2.5 | https://www.jamendo.com/track/1084672 | https://creativecommons.org/licenses/by-sa/2.5/
+Anni 30 | Giulio Bradamante | CC BY-SA 2.5 | https://www.jamendo.com/track/1060604 | https://creativecommons.org/licenses/by-sa/2.5/
+Anonimo | Ctoonzmusic | CC BY 3.0 | https://www.jamendo.com/track/1097911 | https://creativecommons.org/licenses/by/3.0/
+Antiquaria | konopka | CC BY-SA 3.0 | https://www.jamendo.com/track/959075 | https://creativecommons.org/licenses/by-sa/3.0/
+Apocrypha | Mike Delis | CC BY 3.0 | https://www.jamendo.com/track/1521747 | https://creativecommons.org/licenses/by/3.0/
+Are you looking at me | Toy | CC BY-SA 2.0 | https://www.jamendo.com/track/367763 | https://creativecommons.org/licenses/by-sa/2.0/
+Aries4Rce_-_Boss | Aries 4Rce BeatZ (Aries4Rce) [Composer, Producer, Fl Studio Team Member] | CC BY-SA 3.0 | https://www.jamendo.com/track/1121188 | https://creativecommons.org/licenses/by-sa/3.0/
+aube glacee - ballad - picking guitar | Roys | CC BY-SA 3.0 | https://www.jamendo.com/track/1297572 | https://creativecommons.org/licenses/by-sa/3.0/
+Awaken now | Shopping Zombies | CC BY 3.0 | https://www.jamendo.com/track/1305116 | https://creativecommons.org/licenses/by/3.0/
+Back In Your Head | Matéo | CC BY-SA 3.0 | https://www.jamendo.com/track/941959 | https://creativecommons.org/licenses/by-sa/3.0/
+Bags of Water | Josh Woodward | CC BY 3.0 | https://www.jamendo.com/track/1128219 | https://creativecommons.org/licenses/by/3.0/
+Bariô | Dani Alba | CC BY 3.0 | https://www.jamendo.com/track/1131366 | https://creativecommons.org/licenses/by/3.0/
+Beat Conductor | Dj Saryon & Sory | CC BY-SA 3.0 | https://www.jamendo.com/track/1051898 | https://creativecommons.org/licenses/by-sa/3.0/
+Best For Us | Teresa | CC BY-SA 2.0 | https://www.jamendo.com/track/1169081 | https://creativecommons.org/licenses/by-sa/2.0/
+Bizitzera kondenatuta | Kudai | CC BY-SA 3.0 | https://www.jamendo.com/track/1036476 | https://creativecommons.org/licenses/by-sa/3.0/
+black flowers | The Obeliske | CC BY 3.0 | https://www.jamendo.com/track/385773 | https://creativecommons.org/licenses/by/3.0/
+Black smoke | Ceilí Moss | CC BY-SA 3.0 | https://www.jamendo.com/track/1159620 | https://creativecommons.org/licenses/by-sa/3.0/
+Blue | Guglielmo Brunelli | CC BY 3.0 | https://www.jamendo.com/track/308718 | https://creativecommons.org/licenses/by/3.0/
+Bruciamo insieme | Enrico Antonazzo | CC BY-SA 2.5 | https://www.jamendo.com/track/961139 | https://creativecommons.org/licenses/by-sa/2.5/
+Burn | Gigatop | CC BY-SA 3.0 | https://www.jamendo.com/track/1149530 | https://creativecommons.org/licenses/by-sa/3.0/
+Carve The Luce - Carve The Luce - 04 Uninvited guests | Carve The Luce | CC BY-SA 3.0 | https://www.jamendo.com/track/1102194 | https://creativecommons.org/licenses/by-sa/3.0/
+Casa Noir | Quantum Jazz | CC BY-SA 3.0 | https://www.jamendo.com/track/355486 | https://creativecommons.org/licenses/by-sa/3.0/
+Charlie Barnet | 10 minutes to beatnight & Undeadskank Rec. | CC BY-SA 3.0 | https://www.jamendo.com/track/1247933 | https://creativecommons.org/licenses/by-sa/3.0/
+Chasing forever ft.Zozsky | DID | CC BY-SA 3.0 | https://www.jamendo.com/track/2299181 | https://creativecommons.org/licenses/by-sa/3.0/
+Cheaptrip | Kinetic Law | CC BY-SA 3.0 | https://www.jamendo.com/track/1057818 | https://creativecommons.org/licenses/by-sa/3.0/
+Chinese Poem (Remastered) | Omega+ | CC BY-SA 3.0 | https://www.jamendo.com/track/1231594 | https://creativecommons.org/licenses/by-sa/3.0/
+Cinglant | 1 Ohm Facile | CC BY-SA 2.0 | https://www.jamendo.com/track/426299 | https://creativecommons.org/licenses/by-sa/2.0/
+Clochettes | CHRISS ONAC | CC BY-SA 3.0 | https://www.jamendo.com/track/380857 | https://creativecommons.org/licenses/by-sa/3.0/
+Come dance with me tonight | DJ Mircomix | CC BY 2.5 | https://www.jamendo.com/track/1147132 | https://creativecommons.org/licenses/by/2.5/
+Coraggio Dell'Incoscienza - CONTROINFORMAZIONE | Coraggio Dell'Incoscienza | CC BY 3.0 | https://www.jamendo.com/track/1244120 | https://creativecommons.org/licenses/by/3.0/
+Crítico de arte | Mitrofán y la burbuja inmobiliaria | CC BY-SA 3.0 | https://www.jamendo.com/track/1339624 | https://creativecommons.org/licenses/by-sa/3.0/
+dale-luigi talluto | Luigi Talluto | CC BY-SA 3.0 | https://www.jamendo.com/track/1312905 | https://creativecommons.org/licenses/by-sa/3.0/
+dangerous | Flex Blur | CC BY 3.0 | https://www.jamendo.com/track/1036145 | https://creativecommons.org/licenses/by/3.0/
+Dark Soul, Let Go | Sean T Wright | CC BY 3.0 | https://www.jamendo.com/track/644847 | https://creativecommons.org/licenses/by/3.0/
+Darons déçus | Hakari | CC BY-SA 2.0 | https://www.jamendo.com/track/1125733 | https://creativecommons.org/licenses/by-sa/2.0/
+Das Ordnungsamt | KarakTzorn | CC BY-SA 3.0 | https://www.jamendo.com/track/998077 | https://creativecommons.org/licenses/by-sa/3.0/
+Dayung - For Each Other | Dayung | CC BY-SA 3.0 | https://www.jamendo.com/track/1109765 | https://creativecommons.org/licenses/by-sa/3.0/
+Detonated | El Paso Killers | CC BY-SA 2.5 | https://www.jamendo.com/track/373342 | https://creativecommons.org/licenses/by-sa/2.5/
+Dezyre | Aremr | CC BY-SA 3.0 | https://www.jamendo.com/track/736622 | https://creativecommons.org/licenses/by-sa/3.0/
+Died pretty | Chronique | CC BY-SA 3.0 | https://www.jamendo.com/track/1056820 | https://creativecommons.org/licenses/by-sa/3.0/
+Disagio sociale | Badiali sandro | CC BY-SA 3.0 | https://www.jamendo.com/track/1061871 | https://creativecommons.org/licenses/by-sa/3.0/
+DJ Karda - Volume up | DJ Karda | CC BY-SA 3.0 | https://www.jamendo.com/track/1051506 | https://creativecommons.org/licenses/by-sa/3.0/
+DJ Quincy Ortiz - Spirit Of Arabia | Dj Quincy Ortiz | CC BY 3.0 | https://www.jamendo.com/track/1215876 | https://creativecommons.org/licenses/by/3.0/
+Dont Stop | Kellee Maize | CC BY-SA 3.0 | https://www.jamendo.com/track/868283 | https://creativecommons.org/licenses/by-sa/3.0/
+Dove trovar le parole | Luca Marzetti | CC BY 3.0 | https://www.jamendo.com/track/1219088 | https://creativecommons.org/licenses/by/3.0/
+Downtempo Emotion Part3 | SMAO | CC BY-SA 3.0 | https://www.jamendo.com/track/1222935 | https://creativecommons.org/licenses/by-sa/3.0/
+Eastern Promises | Rataxes | CC BY 3.0 | https://www.jamendo.com/track/968848 | https://creativecommons.org/licenses/by/3.0/
+El Lamento del Traidor | ApócryphA | CC BY-SA 3.0 | https://www.jamendo.com/track/389792 | https://creativecommons.org/licenses/by-sa/3.0/
+EON-PR -PSD (Original mix) | EON-PR | CC BY 3.0 | https://www.jamendo.com/track/1187954 | https://creativecommons.org/licenses/by/3.0/
+Ermi-Conniption | Ermi | CC BY 3.0 | https://www.jamendo.com/track/1418339 | https://creativecommons.org/licenses/by/3.0/
+Eroes &amp; Sebastian Solomon - Kataclysm (Original Mix) | Eroes &amp; Sebastian Solomon | CC BY-SA 3.0 | https://www.jamendo.com/track/1374408 | https://creativecommons.org/licenses/by-sa/3.0/
+Eternal Dream State | Nestor del Rio | CC BY-SA 3.0 | https://www.jamendo.com/track/1468785 | https://creativecommons.org/licenses/by-sa/3.0/
+Eu venho vagando no ar | Túlio Borges | CC BY 3.0 | https://www.jamendo.com/track/1194610 | https://creativecommons.org/licenses/by/3.0/
+Ever Been | 5 State Killing Spree | CC BY-SA 3.0 | https://www.jamendo.com/track/450142 | https://creativecommons.org/licenses/by-sa/3.0/
+Faber Kassem - Mi Delirio | Faber Kassem | CC BY 3.0 | https://www.jamendo.com/track/1359688 | https://creativecommons.org/licenses/by/3.0/
+Falling from the sun | My Creepy Susanne | CC BY-SA 3.0 | https://www.jamendo.com/track/1414803 | https://creativecommons.org/licenses/by-sa/3.0/
+Festival Total III Versión Rap | Rugi Estalagmita MidiMan | CC BY-SA 3.0 | https://www.jamendo.com/track/1204142 | https://creativecommons.org/licenses/by-sa/3.0/
+Feťak | Matt Azaza | CC BY-SA 3.0 | https://www.jamendo.com/track/1105872 | https://creativecommons.org/licenses/by-sa/3.0/
+Flight 19 | Ted Is Dead | CC BY-SA 3.0 | https://www.jamendo.com/track/1049834 | https://creativecommons.org/licenses/by-sa/3.0/
+Fool Me ft. Glen MacArthur | Zthmusic | CC BY-SA 3.0 | https://www.jamendo.com/track/1124171 | https://creativecommons.org/licenses/by-sa/3.0/
+freaky mood | SLEEYO | CC BY-SA 3.0 | https://www.jamendo.com/track/1281559 | https://creativecommons.org/licenses/by-sa/3.0/
+Funky Banane | Hippie House Jam Band | CC BY-SA 3.0 | https://www.jamendo.com/track/1020438 | https://creativecommons.org/licenses/by-sa/3.0/
+Gepzene - MC DC - Cseppje a tengernek 2004 instru | Gepzene | CC BY-SA 3.0 | https://www.jamendo.com/track/1072911 | https://creativecommons.org/licenses/by-sa/3.0/
+Good Day With My Friend | MattMigma | CC BY-SA 2.0 | https://www.jamendo.com/track/374605 | https://creativecommons.org/licenses/by-sa/2.0/
+Goodbye | Feixl | CC BY-SA 2.0 | https://www.jamendo.com/track/1147083 | https://creativecommons.org/licenses/by-sa/2.0/
+Groovy Robot | Dari | CC BY 3.0 | https://www.jamendo.com/track/1695952 | https://creativecommons.org/licenses/by/3.0/
+guitare feel THE GROOVE | Bellanger Jacques jbabebel | CC BY-SA 3.0 | https://www.jamendo.com/track/393581 | https://creativecommons.org/licenses/by-sa/3.0/
+Hakupindwi - Lindi Marc ft Kross Marc | Lindi Marc | CC BY 3.0 | https://www.jamendo.com/track/1751948 | https://creativecommons.org/licenses/by/3.0/
+Hip-pop-po dance | Vitaliano Gensì | CC BY-SA 3.0 | https://www.jamendo.com/track/1276697 | https://creativecommons.org/licenses/by-sa/3.0/
+How To Show That You Care | Mischapex | CC BY-SA 3.0 | https://www.jamendo.com/track/1135071 | https://creativecommons.org/licenses/by-sa/3.0/
+HUELLAS DE IDENTIDAD | Vientos de la Araucania | CC BY-SA 3.0 | https://www.jamendo.com/track/1243544 | https://creativecommons.org/licenses/by-sa/3.0/
+Hugh Hefner | Reemy Ruger | CC BY-SA 3.0 | https://www.jamendo.com/track/1498014 | https://creativecommons.org/licenses/by-sa/3.0/
+hunter | Impossible songs | CC BY-SA 3.0 | https://www.jamendo.com/track/410340 | https://creativecommons.org/licenses/by-sa/3.0/
+I Know The Feeling | The Spinning Yarns | CC BY-SA 3.0 | https://www.jamendo.com/track/1216941 | https://creativecommons.org/licenses/by-sa/3.0/
+I Know | Bayard Russell | CC BY-SA 3.0 | https://www.jamendo.com/track/1033252 | https://creativecommons.org/licenses/by-sa/3.0/
+I'm Sorry | MiLe | CC BY-SA 3.0 | https://www.jamendo.com/track/1145459 | https://creativecommons.org/licenses/by-sa/3.0/
+ICH HABE DEINE SEELE | Charly | CC BY-SA 3.0 | https://www.jamendo.com/track/1025838 | https://creativecommons.org/licenses/by-sa/3.0/
+II Mix one | Antoine Guiry | CC BY-SA 3.0 | https://www.jamendo.com/track/1131825 | https://creativecommons.org/licenses/by-sa/3.0/
+INSPIRACION | En 3 palabras | CC BY 3.0 | https://www.jamendo.com/track/1363730 | https://creativecommons.org/licenses/by/3.0/
+Intracranial Total Insanity | BRUTAL MURDER | CC BY-SA 3.0 | https://www.jamendo.com/track/302962 | https://creativecommons.org/licenses/by-sa/3.0/
+Intrus Mental | SFT | CC BY-SA 3.0 | https://www.jamendo.com/track/974306 | https://creativecommons.org/licenses/by-sa/3.0/
+Invasato | Ariel Palmer | CC BY-SA 2.5 | https://www.jamendo.com/track/1126714 | https://creativecommons.org/licenses/by-sa/2.5/
+It's Valentines Day (and all I got was this stupid song) | Sean Hodson | CC BY-SA 3.0 | https://www.jamendo.com/track/992074 | https://creativecommons.org/licenses/by-sa/3.0/
+Je n'en crois pas mes yeux | H-il | CC BY-SA 3.0 | https://www.jamendo.com/track/451267 | https://creativecommons.org/licenses/by-sa/3.0/
+Just can't go on - Onnírica | Onnirica | CC BY-SA 3.0 | https://www.jamendo.com/track/1055021 | https://creativecommons.org/licenses/by-sa/3.0/
+K-19 - Кино | K-19 | CC BY-SA 3.0 | https://www.jamendo.com/track/1037063 | https://creativecommons.org/licenses/by-sa/3.0/
+Kamil | Felixjd | CC BY-SA 3.0 | https://www.jamendo.com/track/489651 | https://creativecommons.org/licenses/by-sa/3.0/
+Karma (feat. Ichi) | Tufu | CC BY 2.5 | https://www.jamendo.com/track/1027877 | https://creativecommons.org/licenses/by/2.5/
+LA JET | MTHY | CC BY-SA 2.0 | https://www.jamendo.com/track/410671 | https://creativecommons.org/licenses/by-sa/2.0/
+La povertà | OLMPROJECT | CC BY-SA 2.5 | https://www.jamendo.com/track/1044925 | https://creativecommons.org/licenses/by-sa/2.5/
+Lady | OG Bout-It | CC BY-SA 3.0 | https://www.jamendo.com/track/1293925 | https://creativecommons.org/licenses/by-sa/3.0/
+Lass los! | Peter Pumberger | CC BY-SA 3.0 | https://www.jamendo.com/track/1092252 | https://creativecommons.org/licenses/by-sa/3.0/
+Last Breath | Celestial Grounds | CC BY-SA 3.0 | https://www.jamendo.com/track/1131130 | https://creativecommons.org/licenses/by-sa/3.0/
+Late Night Cafe (Lofi Hip-hop) | Moonwalk | CC BY 3.0 | https://www.jamendo.com/track/2037707 | https://creativecommons.org/licenses/by/3.0/
+Latin Lady | Steve Leyland | CC BY-SA 3.0 | https://www.jamendo.com/track/1104754 | https://creativecommons.org/licenses/by-sa/3.0/
+Latin Rhythm | Sunsearcher | CC BY-SA 3.0 | https://www.jamendo.com/track/385138 | https://creativecommons.org/licenses/by-sa/3.0/
+LawulaBawo:2inna1 | ZORO | CC BY-SA 3.0 | https://www.jamendo.com/track/1384062 | https://creativecommons.org/licenses/by-sa/3.0/
+Le roi | Neptune Chorus | CC BY-SA 3.0 | https://www.jamendo.com/track/1196597 | https://creativecommons.org/licenses/by-sa/3.0/
+Let Me Down | Luno | CC BY-SA 3.0 | https://www.jamendo.com/track/1310215 | https://creativecommons.org/licenses/by-sa/3.0/
+Live In The Moment (feat. Tiah Giná) | Ladell | CC BY 3.0 | https://www.jamendo.com/track/1356497 | https://creativecommons.org/licenses/by/3.0/
+lokura -dubstep mix reggaeton | peterg | CC BY 3.0 | https://www.jamendo.com/track/1251585 | https://creativecommons.org/licenses/by/3.0/
+Lorenzo's Music - old old story | Lorenzo's Music | CC BY-SA 3.0 | https://www.jamendo.com/track/345158 | https://creativecommons.org/licenses/by-sa/3.0/
+lost blues | Giovanni Doge | CC BY-SA 3.0 | https://www.jamendo.com/track/1332188 | https://creativecommons.org/licenses/by-sa/3.0/
+Lounge | Jahzzar | CC BY-SA 3.0 | https://www.jamendo.com/track/327323 | https://creativecommons.org/licenses/by-sa/3.0/
+Love Higher Than This | DJ Frankie Holmes | CC BY 3.0 | https://www.jamendo.com/track/1343013 | https://creativecommons.org/licenses/by/3.0/
+Love ou Mwen Vle | FAMILY SENCI | CC BY-SA 3.0 | https://www.jamendo.com/track/1132713 | https://creativecommons.org/licenses/by-sa/3.0/
+Love, a sight | Ground & Leaves | CC BY-SA 3.0 | https://www.jamendo.com/track/1018534 | https://creativecommons.org/licenses/by-sa/3.0/
+MADLXL-Меня не найти | MaDlXl | CC BY-SA 3.0 | https://www.jamendo.com/track/1513097 | https://creativecommons.org/licenses/by-sa/3.0/
+Magicko84 vs DjMaker - Jupiter (Italian HardMixStyle) | DjMaker | CC BY-SA 3.0 | https://www.jamendo.com/track/1386829 | https://creativecommons.org/licenses/by-sa/3.0/
+Mando Rain | 3minutetunes | CC BY-SA 3.0 | https://www.jamendo.com/track/319746 | https://creativecommons.org/licenses/by-sa/3.0/
+Mein Ich ist Er (Akustik) | N[ ]SHOW | CC BY-SA 2.0 | https://www.jamendo.com/track/572379 | https://creativecommons.org/licenses/by-sa/2.0/
+Melody | Unicite | CC BY-SA 3.0 | https://www.jamendo.com/track/318601 | https://creativecommons.org/licenses/by-sa/3.0/
+Milusos | Strade Blu | CC BY-SA 2.5 | https://www.jamendo.com/track/454876 | https://creativecommons.org/licenses/by-sa/2.5/
+Miss Liberty | Saint Jayne | CC BY-SA 3.0 | https://www.jamendo.com/track/1158969 | https://creativecommons.org/licenses/by-sa/3.0/
+mooch | koraad | CC BY-SA 2.0 | https://www.jamendo.com/track/1067283 | https://creativecommons.org/licenses/by-sa/2.0/
+Moonlanderlove | K4MMERER | CC BY-SA 3.0 | https://www.jamendo.com/track/1122654 | https://creativecommons.org/licenses/by-sa/3.0/
+Mpandela (Official Audio) | Kesipa | CC BY-SA 3.0 | https://www.jamendo.com/track/1344336 | https://creativecommons.org/licenses/by-sa/3.0/
+Mr. BuG - The Abomination (Original Mix) | Mr. BuG | CC BY 3.0 | https://www.jamendo.com/track/1279331 | https://creativecommons.org/licenses/by/3.0/
+much satisfaction | Giocol | CC BY 3.0 | https://www.jamendo.com/track/1373286 | https://creativecommons.org/licenses/by/3.0/
+Mutineers | Melting Batteries | CC BY 3.0 | https://www.jamendo.com/track/1267343 | https://creativecommons.org/licenses/by/3.0/
+My Life | Esmeralda Xha | CC BY-SA 3.0 | https://www.jamendo.com/track/1231309 | https://creativecommons.org/licenses/by-sa/3.0/
+My Thoughts | Jonathan Dimmel | CC BY-SA 3.0 | https://www.jamendo.com/track/938330 | https://creativecommons.org/licenses/by-sa/3.0/
+Myths Of The Afterlife | Tertius | CC BY-SA 3.0 | https://www.jamendo.com/track/1194945 | https://creativecommons.org/licenses/by-sa/3.0/
+new moon | Patrick SAINTON - Tet production | CC BY-SA 3.0 | https://www.jamendo.com/track/1350851 | https://creativecommons.org/licenses/by-sa/3.0/
+Night Chameleon | BOREA | CC BY-SA 3.0 | https://www.jamendo.com/track/790450 | https://creativecommons.org/licenses/by-sa/3.0/
+NINU - Look at the stars | Ninu | CC BY 3.0 | https://www.jamendo.com/track/1616156 | https://creativecommons.org/licenses/by/3.0/
+no pares - El Santo - LC STAR | EL SANTO | CC BY-SA 3.0 | https://www.jamendo.com/track/382563 | https://creativecommons.org/licenses/by-sa/3.0/
+Nomade Celtique | Kerynth | CC BY-SA 3.0 | https://www.jamendo.com/track/1415646 | https://creativecommons.org/licenses/by-sa/3.0/
+Non temere (Isaia 43-1) | Angelo Mele | CC BY-SA 3.0 | https://www.jamendo.com/track/1168249 | https://creativecommons.org/licenses/by-sa/3.0/
+Nor de tu amor | abraham castellon | CC BY-SA 3.0 | https://www.jamendo.com/track/465652 | https://creativecommons.org/licenses/by-sa/3.0/
+Northern Winters | Stuart Ross | CC BY-SA 3.0 | https://www.jamendo.com/track/1041564 | https://creativecommons.org/licenses/by-sa/3.0/
+Norway | Octavio García Medrano | CC BY-SA 3.0 | https://www.jamendo.com/track/1336609 | https://creativecommons.org/licenses/by-sa/3.0/
+Nän! | DJ Mar.S. Aka One Milk | CC BY-SA 2.0 | https://www.jamendo.com/track/1088834 | https://creativecommons.org/licenses/by-sa/2.0/
+Obvious | Tony Almighty | CC BY-SA 3.0 | https://www.jamendo.com/track/1396048 | https://creativecommons.org/licenses/by-sa/3.0/
+Ordivore | La Clic | CC BY-SA 3.0 | https://www.jamendo.com/track/947800 | https://creativecommons.org/licenses/by-sa/3.0/
+Oriental Dance 2 | BAMP | CC BY-SA 3.0 | https://www.jamendo.com/track/1241243 | https://creativecommons.org/licenses/by-sa/3.0/
+Oriental Dance | BAMP | CC BY-SA 3.0 | https://www.jamendo.com/track/1194952 | https://creativecommons.org/licenses/by-sa/3.0/
+Oriental Dreams | Stefano Giardiniere | CC BY-SA 3.0 | https://www.jamendo.com/track/1330501 | https://creativecommons.org/licenses/by-sa/3.0/
+Oriental Pulse | Nerevarin | CC BY 3.0 | https://www.jamendo.com/track/1477365 | https://creativecommons.org/licenses/by/3.0/
+oriental-funk-bassmanu51 | BassManu51 | CC BY-SA 3.0 | https://www.jamendo.com/track/2149907 | https://creativecommons.org/licenses/by-sa/3.0/
+Otedolla - The Way (Prod. By Kalaondbeat) | Otedolla | CC BY 3.0 | https://www.jamendo.com/track/1863663 | https://creativecommons.org/licenses/by/3.0/
+Peace Brings Silence | Emorej | CC BY-SA 3.0 | https://www.jamendo.com/track/718561 | https://creativecommons.org/licenses/by-sa/3.0/
+Pietre | MIGALA | CC BY-SA 3.0 | https://www.jamendo.com/track/1337423 | https://creativecommons.org/licenses/by-sa/3.0/
+Pintandose | Yon Cuyan | CC BY 3.0 | https://www.jamendo.com/track/1393515 | https://creativecommons.org/licenses/by/3.0/
+Portugues | pacto | CC BY 3.0 | https://www.jamendo.com/track/1354718 | https://creativecommons.org/licenses/by/3.0/
+Problems In Me - Mauro Gaspa | Mauro Gaspa | CC BY-SA 2.5 | https://www.jamendo.com/track/485795 | https://creativecommons.org/licenses/by-sa/2.5/
+Psaume 61 (Joseph Haydn) | Les Petits Chanteurs de Montigny | CC BY-SA 2.0 | https://www.jamendo.com/track/390 | https://creativecommons.org/licenses/by-sa/2.0/
+Pull Up In A Uber | No Reason | CC BY-SA 3.0 | https://www.jamendo.com/track/1453207 | https://creativecommons.org/licenses/by-sa/3.0/
+PullOver (Instrumental) | 3.oh.5 Lex | CC BY 3.0 | https://www.jamendo.com/track/1356454 | https://creativecommons.org/licenses/by/3.0/
+Que Nem Tambor | marcello correa e castro | CC BY 3.0 | https://www.jamendo.com/track/1202911 | https://creativecommons.org/licenses/by/3.0/
+Quiero Que Seas (feat. Luis Mc, R Style, Black Party, Kisi Jay) | Cxusa | CC BY 3.0 | https://www.jamendo.com/track/1312135 | https://creativecommons.org/licenses/by/3.0/
+Raindrop | Starjam | CC BY 3.0 | https://www.jamendo.com/track/1340796 | https://creativecommons.org/licenses/by/3.0/
+Rarepheito - Aborigene | Rarepheito | CC BY-SA 3.0 | https://www.jamendo.com/track/1132735 | https://creativecommons.org/licenses/by-sa/3.0/
+Receding layers of memory | InternalEye | CC BY-SA 3.0 | https://www.jamendo.com/track/1178102 | https://creativecommons.org/licenses/by-sa/3.0/
+Redemption | Sven Turtle | CC BY-SA 3.0 | https://www.jamendo.com/track/1103988 | https://creativecommons.org/licenses/by-sa/3.0/
+Reggae 4 | Other Things | CC BY-SA 3.0 | https://www.jamendo.com/track/1219618 | https://creativecommons.org/licenses/by-sa/3.0/
+Remembering To Forget | The Champion of What If | CC BY-SA 3.0 | https://www.jamendo.com/track/1183325 | https://creativecommons.org/licenses/by-sa/3.0/
+Rio de Janeiro | Fusion Juice | CC BY-SA 3.0 | https://www.jamendo.com/track/1031402 | https://creativecommons.org/licenses/by-sa/3.0/
+Rogi feat. DoMe - Der Praediger von Jerusalem | Rogi feat DoMe | CC BY-SA 2.0 | https://www.jamendo.com/track/431018 | https://creativecommons.org/licenses/by-sa/2.0/
+Rue De Paname | SLIM MARION | CC BY 3.0 | https://www.jamendo.com/track/1226951 | https://creativecommons.org/licenses/by/3.0/
+Run Towards the Sky 1.2 | Starfish Stories :: The Band | CC BY 3.0 | https://www.jamendo.com/track/501500 | https://creativecommons.org/licenses/by/3.0/
+Sad No More (Saddle Hard) | Curtis Chris Roman | CC BY-SA 3.0 | https://www.jamendo.com/track/1296350 | https://creativecommons.org/licenses/by-sa/3.0/
+salambsa | PhOniAndFlOrE | CC BY-SA 3.0 | https://www.jamendo.com/track/385921 | https://creativecommons.org/licenses/by-sa/3.0/
+Sem semper pouer ma sempri bei | Rino Scamozzi | CC BY-SA 3.0 | https://www.jamendo.com/track/1046642 | https://creativecommons.org/licenses/by-sa/3.0/
+Sentido opuesto - Demasiadas coincidencias | Sentido opuesto | CC BY-SA 3.0 | https://www.jamendo.com/track/724370 | https://creativecommons.org/licenses/by-sa/3.0/
+Serenity | VITNE | CC BY 3.0 | https://www.jamendo.com/track/1255457 | https://creativecommons.org/licenses/by/3.0/
+Shake That feat. Doxamillion &Trooth | Demo Delgado | CC BY-SA 3.0 | https://www.jamendo.com/track/1377206 | https://creativecommons.org/licenses/by-sa/3.0/
+Shine | Singleton | CC BY-SA 3.0 | https://www.jamendo.com/track/942472 | https://creativecommons.org/licenses/by-sa/3.0/
+SLADEM LOVE | diatty-boy | CC BY-SA 2.0 | https://www.jamendo.com/track/321049 | https://creativecommons.org/licenses/by-sa/2.0/
+Snabisch Creator - Friends | Snabisch | CC BY-SA 3.0 | https://www.jamendo.com/track/749613 | https://creativecommons.org/licenses/by-sa/3.0/
+Sokar – Vac | Sokarus | CC BY-SA 3.0 | https://www.jamendo.com/track/1173026 | https://creativecommons.org/licenses/by-sa/3.0/
+Song Of KSHMR - Ad - Vert (Mixed By Greizh)[Free Download] | Greizh Beats | CC BY-SA 3.0 | https://www.jamendo.com/track/1437725 | https://creativecommons.org/licenses/by-sa/3.0/
+souffle3 | Adragante | CC BY 3.0 | https://www.jamendo.com/track/1077729 | https://creativecommons.org/licenses/by/3.0/
+Souls Connection | Hidden Tribe | CC BY-SA 3.0 | https://www.jamendo.com/track/1054099 | https://creativecommons.org/licenses/by-sa/3.0/
+Star Fall | Sunwill | CC BY-SA 3.0 | https://www.jamendo.com/track/1086545 | https://creativecommons.org/licenses/by-sa/3.0/
+Starry Midnight (Feat. Ksuke) | DJ Gami.K | CC BY-SA 3.0 | https://www.jamendo.com/track/1183078 | https://creativecommons.org/licenses/by-sa/3.0/
+Stay In Fantasy | LongTriggerMusic | CC BY-SA 2.0 | https://www.jamendo.com/track/1143862 | https://creativecommons.org/licenses/by-sa/2.0/
+Stick To The Standard | Daniel Bautista | CC BY 3.0 | https://www.jamendo.com/track/1374947 | https://creativecommons.org/licenses/by/3.0/
+Straight Chillin' (Prod. by Jeo7) | Mindfull | CC BY-SA 3.0 | https://www.jamendo.com/track/1499379 | https://creativecommons.org/licenses/by-sa/3.0/
+Sunday Afternoon | GC Canvas | CC BY-SA 3.0 | https://www.jamendo.com/track/1030277 | https://creativecommons.org/licenses/by-sa/3.0/
+Sweet Piano | RudySeb | CC BY-SA 2.0 | https://www.jamendo.com/track/1164055 | https://creativecommons.org/licenses/by-sa/2.0/
+TABLA | manik seth | CC BY-SA 3.0 | https://www.jamendo.com/track/1266650 | https://creativecommons.org/licenses/by-sa/3.0/
+Tale Is Over | Broken Air | CC BY-SA 3.0 | https://www.jamendo.com/track/1132142 | https://creativecommons.org/licenses/by-sa/3.0/
+TAQSIM SQUARE | Meir Shitrit | CC BY-SA 3.0 | https://www.jamendo.com/track/1131451 | https://creativecommons.org/licenses/by-sa/3.0/
+That Silver Door | Morris Masters | CC BY-SA 3.0 | https://www.jamendo.com/track/673573 | https://creativecommons.org/licenses/by-sa/3.0/
+The Animals Song | Yvalain | CC BY-SA 3.0 | https://www.jamendo.com/track/1081336 | https://creativecommons.org/licenses/by-sa/3.0/
+The game | BS | CC BY-SA 3.0 | https://www.jamendo.com/track/503586 | https://creativecommons.org/licenses/by-sa/3.0/
+The Hug | The Freak Fandango Orchestra | CC BY-SA 3.0 | https://www.jamendo.com/track/387011 | https://creativecommons.org/licenses/by-sa/3.0/
+The Uncrowned | The Uncrowned | CC BY-SA 3.0 | https://www.jamendo.com/track/567734 | https://creativecommons.org/licenses/by-sa/3.0/
+This Time Around | Freeky Cleen & Dickey F | CC BY-SA 3.0 | https://www.jamendo.com/track/847626 | https://creativecommons.org/licenses/by-sa/3.0/
+Till The Morning | Manhat10 | CC BY 3.0 | https://www.jamendo.com/track/1215806 | https://creativecommons.org/licenses/by/3.0/
+Time To Pray Time To Say Goodbye ( a Child’s Immigrant Song ) | Lenny Wiles Lionstar | CC BY 3.0 | https://www.jamendo.com/track/1558196 | https://creativecommons.org/licenses/by/3.0/
+Towards the East | Zhenya Golikova | CC BY-SA 3.0 | https://www.jamendo.com/track/1256097 | https://creativecommons.org/licenses/by-sa/3.0/
+Toys | Sever | CC BY-SA 2.0 | https://www.jamendo.com/track/311386 | https://creativecommons.org/licenses/by-sa/2.0/
+Tramp | Kassy Key & the Raindoggs | CC BY-SA 3.0 | https://www.jamendo.com/track/1032157 | https://creativecommons.org/licenses/by-sa/3.0/
+Truck driving slow fuck | SOB Pariassound | CC BY-SA 3.0 | https://www.jamendo.com/track/429548 | https://creativecommons.org/licenses/by-sa/3.0/
+Try to see you again | Vinyl Blast | CC BY-SA 3.0 | https://www.jamendo.com/track/1264980 | https://creativecommons.org/licenses/by-sa/3.0/
+Tu eres digno | Luis Felipe Rodriguez | CC BY-SA 3.0 | https://www.jamendo.com/track/1363092 | https://creativecommons.org/licenses/by-sa/3.0/
+turntable | Hiroumi | CC BY-SA 3.0 | https://www.jamendo.com/track/338002 | https://creativecommons.org/licenses/by-sa/3.0/
+Tzur Mishelo צור משלו | Ofri Eliaz | CC BY 3.0 | https://www.jamendo.com/track/1287940 | https://creativecommons.org/licenses/by/3.0/
+Un DUE tre | The G.A.P. | CC BY-SA 2.5 | https://www.jamendo.com/track/1131885 | https://creativecommons.org/licenses/by-sa/2.5/
+Un ritorno alla sobrietà | EscheVive | CC BY-SA 3.0 | https://www.jamendo.com/track/950798 | https://creativecommons.org/licenses/by-sa/3.0/
+Une étincelle | Law' | CC BY-SA 3.0 | https://www.jamendo.com/track/962063 | https://creativecommons.org/licenses/by-sa/3.0/
+Up the Steps | golubovsky | CC BY-SA 3.0 | https://www.jamendo.com/track/1668494 | https://creativecommons.org/licenses/by-sa/3.0/
+Valsa | Delano | CC BY-SA 3.0 | https://www.jamendo.com/track/1064763 | https://creativecommons.org/licenses/by-sa/3.0/
+Village In Land of Sun Setting | Alexandr Ossipov production music | CC BY-SA 3.0 | https://www.jamendo.com/track/1027572 | https://creativecommons.org/licenses/by-sa/3.0/
+Viva La Musica Cubana | GYAKO | CC BY-SA 3.0 | https://www.jamendo.com/track/1164153 | https://creativecommons.org/licenses/by-sa/3.0/
+Wallpaper | CyberSDF | CC BY 3.0 | https://www.jamendo.com/track/1165975 | https://creativecommons.org/licenses/by/3.0/
+We Want the Real | JmV303 | CC BY-SA 3.0 | https://www.jamendo.com/track/1329289 | https://creativecommons.org/licenses/by-sa/3.0/
+What if | Josh Bonanno | CC BY 3.0 | https://www.jamendo.com/track/1189078 | https://creativecommons.org/licenses/by/3.0/
+Where Do You Go? | Karmafish | CC BY-SA 3.0 | https://www.jamendo.com/track/775215 | https://creativecommons.org/licenses/by-sa/3.0/
+Whiskey | The Kinky Fingers | CC BY-SA 3.0 | https://www.jamendo.com/track/1065627 | https://creativecommons.org/licenses/by-sa/3.0/
+Yasmina | DeNagua | CC BY 3.0 | https://www.jamendo.com/track/1364560 | https://creativecommons.org/licenses/by/3.0/
+Yo, Man! Its Your Time | Blik | CC BY-SA 3.0 | https://www.jamendo.com/track/1375969 | https://creativecommons.org/licenses/by-sa/3.0/
+You can trust me | Index | CC BY-SA 3.0 | https://www.jamendo.com/track/1336414 | https://creativecommons.org/licenses/by-sa/3.0/
+Zilbra | Massimo Primiero | CC BY-SA 3.0 | https://www.jamendo.com/track/782941 | https://creativecommons.org/licenses/by-sa/3.0/
+ÿ᏾䀄䌄㄄䬄㤄 ጀ〄㰄㰄㠄 ⴀ ⌀㘄〄䄄㴄䬄㤄 䄀䈄㠄䔄 ⠀昀琀⸀ᨀ㸄㈄〄㬄Ⰴ⤄ | Rough_Gammi | CC BY-SA 3.0 | https://www.jamendo.com/track/1360915 | https://creativecommons.org/licenses/by-sa/3.0/
+КАЙМАНН - Damn thing | КАЙМАНН | CC BY-SA 3.0 | https://www.jamendo.com/track/1388841 | https://creativecommons.org/licenses/by-sa/3.0/
+Куда то на спуск (п.у Van Resett) | AlekseyZavalen | CC BY-SA 3.0 | https://www.jamendo.com/track/1256021 | https://creativecommons.org/licenses/by-sa/3.0/
+М-2 - Отравляя друг другу кровь | М 2 | CC BY-SA 3.0 | https://www.jamendo.com/track/1367199 | https://creativecommons.org/licenses/by-sa/3.0/
+Настя Ясна - Расскажи | Nastya Yasnaya | CC BY-SA 3.0 | https://www.jamendo.com/track/1049548 | https://creativecommons.org/licenses/by-sa/3.0/
+Новый Трэнд | Anny Sky | CC BY-SA 3.0 | https://www.jamendo.com/track/1188124 | https://creativecommons.org/licenses/by-sa/3.0/
+По имени звезда (By name star) | UletarnO | CC BY-SA 3.0 | https://www.jamendo.com/track/350994 | https://creativecommons.org/licenses/by-sa/3.0/
+Стреляться и вешаться(гимн Эмо) | Cola-Manola (экс Пани Хида) | CC BY-SA 3.0 | https://www.jamendo.com/track/350567 | https://creativecommons.org/licenses/by-sa/3.0/
+Хит | Группа "Группа" НСК | CC BY-SA 3.0 | https://www.jamendo.com/track/1169814 | https://creativecommons.org/licenses/by-sa/3.0/

@@ -20,6 +20,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import com.sound.to.haptics.ui.bitchord.anchorFor
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -233,6 +234,9 @@ fun HapticStudioScreen(viewModel: MainViewModel) {
                         onSeek = { viewModel.seekTo(it.toInt()) },
                         audioFile = viewModel::currentAudioFile,
                         livePosition = viewModel::livePositionMs,
+                        songs = librarySongs,
+                        onPlaySong = viewModel::playLibrarySong,
+                        onDeleteSong = viewModel::deleteLibrarySong,
                     )
                     OfflineScreen.ERROR -> OfflineError(uiState.errorMessage, onRetry = viewModel::resetToIdle)
                     OfflineScreen.CONVERTING -> OfflineConverting(
@@ -310,7 +314,10 @@ private fun OfflineHome(
     var pendingDelete by remember { mutableStateOf<HapticSong?>(null) }
     val glow = rememberLayerBackdrop()
     Box(Modifier.fillMaxSize()) {
-        AmbientBackground(level = 1f, modifier = Modifier.matchParentSize().layerBackdrop(glow))
+        Box(Modifier.matchParentSize().layerBackdrop(glow)) {
+            AmbientBackground(level = 1f)
+            SnowBackground()
+        }
         AdaptiveContentWidth(Modifier.fillMaxSize()) {
             Column(
                 Modifier
@@ -541,14 +548,22 @@ private fun OfflinePlayer(
     onSeek: (Long) -> Unit,
     audioFile: () -> java.io.File? = { null },
     livePosition: () -> Long = { 0L },
+    songs: List<com.sound.to.haptics.library.HapticSong> = emptyList(),
+    onPlaySong: (com.sound.to.haptics.library.HapticSong) -> Unit = {},
+    onDeleteSong: (com.sound.to.haptics.library.HapticSong) -> Unit = {},
 ) {
-    BackHandler(onBack = onClose)
+    var queueOpen by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var menuAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var showInfo by remember { mutableStateOf(false) }
+    BackHandler(onBack = { if (queueOpen) queueOpen = false else onClose() })
     var waveOn by remember { mutableStateOf(false) }
     val waveLevel = remember { mutableFloatStateOf(0f) }
     val waveFade by remember { derivedStateOf { (waveLevel.floatValue / 0.12f).coerceIn(0f, 1f) } }
     val ambientGrid by AmbientColors.colors.collectAsState()
     val player = uiState.playerState
     val title = player.fileName ?: "Track"
+    val currentSong = songs.firstOrNull { it.title == player.fileName }
     val playerBackdrop = com.sound.to.haptics.ui.liquid.backdrop.backdrops.rememberLayerBackdrop()
     val coverContext = androidx.compose.ui.platform.LocalContext.current
     val coverPath = remember(title) { com.sound.to.haptics.library.coverFor(coverContext, title)?.absolutePath }
@@ -581,6 +596,31 @@ private fun OfflinePlayer(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
             )
+            if (queueOpen) {
+                val entries = remember(songs) { songs.map { com.sound.to.haptics.ui.bitchord.QueueEntry(it.id, it.title, it.artist) } }
+                com.sound.to.haptics.ui.bitchord.InlineQueue(
+                    queue = entries,
+                    currentIndex = songs.indexOf(currentSong),
+                    autoplayEnabled = false,
+                    contextSource = "Offline",
+                    artwork = { entry, m -> GeneratedArtwork(key = entry.title, corner = 6.dp, modifier = m) },
+                    onJumpTo = { i -> songs.getOrNull(i)?.let(onPlaySong) },
+                    playbackControls = {
+                        com.sound.to.haptics.ui.bitchord.QueuePlaybackControls(
+                            shuffleEnabled = null,
+                            repeatMode = null,
+                            autoplayEnabled = null,
+                            onToggleShuffle = {},
+                            onCycleRepeat = {},
+                            onToggleAutoplay = {},
+                            autoMixEnabled = settings.automix,
+                            onToggleAutoMix = { com.sound.to.haptics.settings.AppSettings.setAutomix(!settings.automix) },
+                            autoMixAvailable = songs.size > 1,
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
+            } else
             Box(
                 Modifier.fillMaxWidth().weight(1f).then(if (waveOn) Modifier else Modifier.holdToReveal { waveOn = true }),
                 contentAlignment = Alignment.Center,
@@ -601,8 +641,21 @@ private fun OfflinePlayer(
                         .playerSheetTarget(com.sound.to.haptics.ui.motion.LocalPlayerSheet.current, 10.dp)
                         .graphicsLayer { scaleX = scale; scaleY = scale }
                         .shadow(elevation, RoundedCornerShape(10.dp), ambientColor = Color.Black, spotColor = Color.Black)
-                        .graphicsLayer { alpha = 1f - 0.75f * waveFade },
+                        .eggBlur({ waveFade }, RoundedCornerShape(10.dp)),
                 )
+                val blend by com.sound.to.haptics.haptics.AutoMix.state.collectAsState()
+                val mixArt = blend?.takeIf { settings.automixArtTransition }
+                if (mixArt != null) {
+                    GeneratedArtwork(
+                        key = mixArt.title,
+                        playing = player.isPlaying,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 420.dp)
+                            .aspectRatio(1f)
+                            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = mixArt.progress * (1f - 0.75f * waveFade) },
+                    )
+                }
                 if (waveOn) {
                     val coverArt = remember(title) {
                         coverPath?.let { android.graphics.BitmapFactory.decodeFile(it) }?.asImageBitmap()
@@ -612,7 +665,7 @@ private fun OfflinePlayer(
                         position = livePosition,
                         tint = listOfNotNull(ambientGrid.getOrNull(5), ambientGrid.getOrNull(10), ambientGrid.getOrNull(6)),
                         onExit = { waveOn = false },
-                        modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp).aspectRatio(1f).clip(RoundedCornerShape(10.dp)),
+                        modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp).aspectRatio(1f).graphicsLayer { scaleX = scale; scaleY = scale }.clip(RoundedCornerShape(10.dp)),
                         art = coverArt,
                         palette = remember(title) {
                             val (from, to) = com.sound.to.haptics.ui.apple.artGradientFor(title)
@@ -634,6 +687,15 @@ private fun OfflinePlayer(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Spacer(Modifier.width(10.dp))
+                com.sound.to.haptics.ui.bitchord.CircleGlyph(
+                    icon = Icons.Rounded.MoreHoriz,
+                    contentDescription = "More",
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.anchorFor { menuAnchor = it },
+                    showDisc = false,
+                    iconSize = 25.dp,
+                )
             }
             Box(Modifier.fillMaxWidth().height(32.dp), contentAlignment = Alignment.CenterStart) {
                 androidx.compose.animation.AnimatedVisibility(uiState.bluetoothDeviceConnected, enter = fadeIn(), exit = fadeOut()) {
@@ -680,9 +742,54 @@ private fun OfflinePlayer(
                 com.sound.to.haptics.ui.bitchord.VolumeRow()
                 Spacer(Modifier.height(6.dp))
             }
-            Spacer(Modifier.height(40.dp))
+            Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.CenterEnd) {
+                OfflineQueueGlyph(queueOpen) { queueOpen = !queueOpen }
+            }
+        }
+        com.sound.to.haptics.ui.bitchord.MixViewOverlay()
+        com.sound.to.haptics.ui.bitchord.MenuPopover(open = menuOpen, anchor = menuAnchor, onDismiss = { menuOpen = false }) {
+            com.sound.to.haptics.ui.bitchord.MenuRow("Song Info", com.sound.to.haptics.ui.icons.SfIcons.Info, onClick = { menuOpen = false; showInfo = true })
+            if (songs.size > 1) com.sound.to.haptics.ui.bitchord.AutomixMenuRow { menuOpen = false }
+            if (currentSong != null) {
+                com.sound.to.haptics.ui.bitchord.MenuSeparator()
+                com.sound.to.haptics.ui.bitchord.MenuRow("Delete from Library", com.sound.to.haptics.ui.icons.SfIcons.Trash, onClick = { menuOpen = false; onDeleteSong(currentSong) })
+            }
+        }
+        if (showInfo) {
+            com.sound.to.haptics.ui.bitchord.SongInfoCard(
+                rows = listOf(
+                    "Artist" to player.artist.ifBlank { "—" },
+                    "Duration" to formatBitChordTime(player.duration.toLong()),
+                    "Haptics" to if (!uiState.hapticPreviewEnabled) "Off" else if (uiState.transientPlaying) "Transient" else "Continuous",
+                    "Source" to (currentSong?.originalName ?: "Offline"),
+                ),
+                title = title,
+                artist = player.artist,
+                onDismiss = { showInfo = false },
+            )
         }
     } }
+}
+
+@Composable
+private fun OfflineQueueGlyph(open: Boolean, onClick: () -> Unit) {
+    val tap = com.sound.to.haptics.ui.bitchord.rememberTap()
+    val tileAlpha by animateFloatAsState(if (open) 0.62f else 0f, label = "offlineQueueTile")
+    Box(
+        Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { tap(); onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(35.dp).clip(RoundedCornerShape(7.dp)).background(Color.White.copy(alpha = tileAlpha)))
+        Icon(
+            com.sound.to.haptics.ui.bitchord.BitChordIcons.Queue,
+            contentDescription = "Up next",
+            tint = if (open) Color.Black.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.82f),
+            modifier = Modifier.size(26.dp),
+        )
+    }
 }
 
 private val stageSequence = listOf(
@@ -692,8 +799,6 @@ private val stageSequence = listOf(
     ConversionStage.BUILDING to "Generating haptic track",
     ConversionStage.OPTIMIZING to "Finishing",
     ConversionStage.DETECTING to "Detecting transients",
-    ConversionStage.SENDING_TO_PC to "Sending audio to PC",
-    ConversionStage.RECEIVING_FROM_PC to "Receiving from PC",
 )
 
 @Composable
@@ -757,14 +862,9 @@ private fun OfflineConverting(
             Spacer(Modifier.height(14.dp))
             val settings by com.sound.to.haptics.settings.AppSettings.state.collectAsState()
             val transient = settings.hapticEngine == com.sound.to.haptics.settings.HapticEngine.TRANSIENT
-            val pc = settings.transientSource == com.sound.to.haptics.settings.TransientSource.PC
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 stageSequence.filter { (s, _) ->
-                    stage == s || when (s) {
-                        ConversionStage.DETECTING -> transient && !pc
-                        ConversionStage.SENDING_TO_PC, ConversionStage.RECEIVING_FROM_PC -> transient && pc
-                        else -> true
-                    }
+                    stage == s || s != ConversionStage.DETECTING || transient
                 }.forEach { (s, label) ->
                     val done = stage.ordinal > s.ordinal
                     val active = stage == s

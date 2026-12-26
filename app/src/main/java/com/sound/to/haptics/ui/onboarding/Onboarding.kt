@@ -74,23 +74,29 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.sound.to.haptics.R
 import com.sound.to.haptics.settings.AppSettings
+import com.sound.to.haptics.settings.HapticEngine
 import com.sound.to.haptics.settings.ThemeStyle
+import com.sound.to.haptics.ui.MotorTuneRow
+import com.sound.to.haptics.ui.apple.AppleCheckRow
+import com.sound.to.haptics.ui.apple.AppleDivider
 import com.sound.to.haptics.ui.apple.AppleGroup
 import com.sound.to.haptics.ui.apple.ApplePillButton
 import com.sound.to.haptics.ui.apple.AppleSlider
 import com.sound.to.haptics.ui.apple.AppleToggleRow
-import com.sound.to.haptics.ui.apple.AppleDivider
 import com.sound.to.haptics.ui.icons.SfIcons
+import com.sound.to.haptics.ui.rememberMotorTune
 import com.sound.to.haptics.ui.theme.GlassAccentRed
 import kotlinx.coroutines.delay
 
-private enum class Step { WELCOME, LOOK, APPEARANCE, TINT, DONE }
+private enum class Step { WELCOME, HAPTICS, CALIBRATE, LOOK, APPEARANCE, TINT, DONE }
 
 @Composable
 fun OnboardingScreen(onDone: () -> Unit) {
     val settings by AppSettings.state.collectAsState()
     val glass = settings.themeStyle == ThemeStyle.LIQUID_GLASS
-    val steps = remember(glass) { Step.entries.filter { it != Step.TINT || glass } }
+    val transient = settings.hapticEngine == HapticEngine.TRANSIENT
+    val steps = remember(glass, transient) { Step.entries.filter { (it != Step.TINT || glass) && (it != Step.CALIBRATE || transient) } }
+    val tune = rememberMotorTune()
     var index by rememberSaveable { mutableIntStateOf(0) }
     var forward by remember { mutableStateOf(true) }
     val step = steps[index.coerceIn(0, steps.lastIndex)]
@@ -98,7 +104,8 @@ fun OnboardingScreen(onDone: () -> Unit) {
         forward = delta > 0
         index = (index + delta).coerceIn(0, steps.lastIndex)
     }
-    BackHandler(enabled = index > 0) { go(-1) }
+    val uncalibrated = step == Step.CALIBRATE && settings.motorHz <= 0f
+    BackHandler(enabled = index > 0) { if (!tune.running) go(-1) }
     Box(
         Modifier
             .fillMaxSize()
@@ -123,6 +130,8 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 ) {
                     when (current) {
                         Step.WELCOME -> Welcome()
+                        Step.HAPTICS -> Haptics(settings.hapticEngine)
+                        Step.CALIBRATE -> Calibrate(tune, settings.motorHz, settings.reduceMotion)
                         Step.LOOK -> Look(glass)
                         Step.APPEARANCE -> Appearance(settings.fullBleedArtwork, settings.animatedCover)
                         Step.TINT -> Tint(settings.glassTint)
@@ -136,15 +145,24 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (index > 0 && step != Step.DONE) {
-                    ApplePillButton("Back", onClick = { go(-1) }, filled = false, modifier = Modifier.weight(1f))
+                    if (uncalibrated && tune.failed) ApplePillButton("Skip", onClick = { go(1) }, filled = false, enabled = !tune.running, modifier = Modifier.weight(1f))
+                    else ApplePillButton("Back", onClick = { go(-1) }, filled = false, enabled = !tune.running, modifier = Modifier.weight(1f))
                 }
                 ApplePillButton(
                     when (step) {
                         Step.WELCOME -> "Get Started"
                         Step.DONE -> "Start Listening"
+                        Step.CALIBRATE -> if (tune.running) "Calibrating…" else if (!uncalibrated) "Continue" else if (tune.failed) "Try Again" else "Calibrate"
                         else -> "Continue"
                     },
-                    onClick = { if (step == Step.DONE) onDone() else go(1) },
+                    onClick = {
+                        when {
+                            step == Step.DONE -> onDone()
+                            uncalibrated -> tune.start()
+                            else -> go(1)
+                        }
+                    },
+                    enabled = !tune.running,
                     modifier = Modifier.weight(if (index > 0 && step != Step.DONE) 1.4f else 1f),
                 )
             }
@@ -154,7 +172,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
 
 @Composable
 private fun AuroraBackdrop(step: Int) {
-    val shift by animateFloatAsState(step / 4f, spring(stiffness = Spring.StiffnessVeryLow), label = "aurora")
+    val shift by animateFloatAsState(step / 6f, spring(stiffness = Spring.StiffnessVeryLow), label = "aurora")
     Box(
         Modifier.fillMaxSize().graphicsLayer { alpha = 0.55f }.background(
             Brush.radialGradient(
@@ -253,6 +271,37 @@ private fun Feature(icon: androidx.compose.ui.graphics.vector.ImageVector, title
             Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+@Composable
+private fun ColumnScope.Haptics(engine: HapticEngine) {
+    Spacer(Modifier.height(36.dp))
+    Heading("Choose your haptics", "How the vibration should follow the music. You can change it later in Settings.")
+    Spacer(Modifier.height(24.dp))
+    Staggered(3) {
+        AppleGroup(modifier = Modifier.widthIn(max = 520.dp)) {
+            HapticEngine.entries.forEachIndexed { i, choice ->
+                if (i > 0) AppleDivider(inset = 16.dp)
+                AppleCheckRow(choice.label, engine == choice, onClick = { AppSettings.setHapticEngine(choice) }, subtitle = choice.description)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.Calibrate(tune: MotorTuneRow, hz: Float, still: Boolean) {
+    Spacer(Modifier.height(36.dp))
+    Heading(
+        if (tune.running) "Keep it still" else if (hz > 0f) "Calibrated" else "Calibrate your phone",
+        when {
+            tune.running -> "Your phone hums for 10 seconds while it learns its own motor."
+            hz > 0f -> "Transient is now tuned to this phone."
+            tune.failed -> tune.subtitle
+            else -> "Put your phone on a bed or couch, then tap Calibrate. Don't touch it for 10 seconds."
+        },
+    )
+    Spacer(Modifier.height(40.dp))
+    Staggered(3) { RestingPhone(still || tune.running || hz > 0f, Modifier.widthIn(max = 400.dp).fillMaxWidth().aspectRatio(1.5f)) }
 }
 
 @Composable

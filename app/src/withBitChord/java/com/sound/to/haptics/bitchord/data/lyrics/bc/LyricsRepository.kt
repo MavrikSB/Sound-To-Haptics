@@ -141,10 +141,17 @@ object LyricsRepository {
 
     suspend fun fetchOne(source: LyricsSource, videoId: String, title: String, artist: String, durationMs: Long): Result? =
         withContext(Dispatchers.IO) {
-            runCatching {
-                fetch(source, videoId, title.forLyricsSearch(), artist.artistForLyricsSearch(), durationMs, null, isrcs[videoId], null) { lyricsGet(it) }
-                    ?.let { result(source, it) }
-            }.getOrNull()
+            val searchTitle = title.forLyricsSearch()
+            val searchArtist = artist.artistForLyricsSearch()
+            val recording = isrcs[videoId]
+                ?: identify(videoId, searchTitle, searchArtist, durationMs, null, listOf(LyricsSource.BINI_LYRICS))?.isrc?.takeIf { it.isNotBlank() }
+            repeat(2) {
+                runCatching {
+                    fetch(source, videoId, searchTitle, searchArtist, durationMs, null, recording, null) { lyricsGet(it) }
+                        ?.let { result(source, it) }
+                }.getOrNull()?.let { return@withContext it }
+            }
+            null
         }
 
     private fun result(source: LyricsSource, lines: List<LyricLine>) =

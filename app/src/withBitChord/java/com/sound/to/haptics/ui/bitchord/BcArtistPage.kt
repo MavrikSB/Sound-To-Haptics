@@ -154,6 +154,7 @@ fun BcArtistPage(artist: ArtistUi, activeVideoId: String?, isPlaying: Boolean, b
         Box(Modifier.fillMaxSize().layerBackdrop(artistContent)) {
         Box(Modifier.fillMaxSize().layerBackdrop(artistBackground).background(wash)) {
             ArtistBackground(photo, wash, artHeight, listState)
+            com.sound.to.haptics.ui.SnowBackground()
         }
         androidx.compose.runtime.CompositionLocalProvider(com.sound.to.haptics.ui.theme.LocalGlassRenderer provides remember(artistBackground) { com.sound.to.haptics.ui.liquid.LiquidGlassRenderer(artistBackground) }) {
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomInset + 24.dp)) {

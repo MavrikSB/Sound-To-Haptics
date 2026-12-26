@@ -152,10 +152,17 @@ object TrackMatcher {
     }
 
     fun withinSeconds(candidate: Song, target: Target, seconds: Int): Boolean {
-        val wanted = target.durationSec ?: return false
-        val got = secondsOf(candidate.durationText) ?: return false
-        return abs(wanted - got) <= seconds
+        return (secondsApart(candidate, target) ?: return false) <= seconds
     }
+
+    fun secondsApart(candidate: Song, target: Target): Int? {
+        val wanted = target.durationSec ?: return null
+        val got = secondsOf(candidate.durationText) ?: return null
+        return abs(wanted - got)
+    }
+
+    fun sameTitle(candidate: Song, target: Target): Boolean =
+        parseTitle(candidate.title, candidate.artist).core == parseTitle(target.title, target.artist).core
 
     fun matches(candidate: Song, title: String, artist: String, durationSec: Int? = null): Boolean =
         score(candidate, Target(title, artist, durationSec)) != null

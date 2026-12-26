@@ -63,7 +63,7 @@ internal fun Modifier.revealLyricsControlsOnTap(
 }
 
 @Composable
-internal fun Modifier.toggleSpotifyCanvasControlsOnTap(
+internal fun Modifier.toggleCanvasControlsOnTap(
     enabled: Boolean,
     onToggle: () -> Unit,
 ): Modifier {

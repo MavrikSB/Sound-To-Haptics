@@ -40,6 +40,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.togetherWith
 import com.sound.to.haptics.ui.liquid.backdrop.Backdrop
+import com.sound.to.haptics.ui.liquid.backdrop.drawBackdrop
+import com.sound.to.haptics.ui.liquid.backdrop.effects.blur
+import com.sound.to.haptics.ui.liquid.backdrop.effects.colorControls
+import com.sound.to.haptics.ui.liquid.backdrop.effects.lens
+import com.sound.to.haptics.ui.liquid.backdrop.effects.vibrancy
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.layout.size
 import com.sound.to.haptics.ui.liquid.components.LiquidBottomTab
 import com.sound.to.haptics.ui.liquid.components.LiquidBottomTabs
 import com.sound.to.haptics.ui.theme.GlassAccentRed
@@ -57,6 +64,12 @@ class GlassTab(
     val icon: @Composable (tint: Color, selected: Boolean) -> Unit,
 )
 
+val GLASS_TAB_INLINE_SIZE = 48.dp
+val GLASS_TAB_INLINE_GUTTER = 28.dp
+val GLASS_TAB_INLINE_SPACING = 14.dp
+val GLASS_TAB_INLINE_LIFT = (GLASS_TAB_BAR_HEIGHT - GLASS_TAB_INLINE_SIZE) / 2
+
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
 fun GlassTabBar(
     tabs: List<GlassTab>,
@@ -65,7 +78,74 @@ fun GlassTabBar(
     backdrop: Backdrop,
     modifier: Modifier = Modifier,
 ) {
-    ExpandedTabBar(tabs, selectedIndex, onSelect, backdrop, modifier)
+    val reduceMotion = com.sound.to.haptics.settings.AppSettings.state.collectAsState().value.reduceMotion
+    androidx.compose.animation.SharedTransitionLayout(
+        modifier
+            .fillMaxWidth()
+            .padding(WindowInsets.navigationBars.asPaddingValues())
+            .padding(horizontal = GLASS_TAB_BAR_GUTTER, vertical = GLASS_TAB_BAR_LIFT),
+    ) {
+        androidx.compose.animation.AnimatedContent(
+            targetState = AppChrome.navInline,
+            transitionSpec = {
+                if (reduceMotion) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                else androidx.compose.animation.fadeIn() togetherWith androidx.compose.animation.fadeOut()
+            },
+            contentAlignment = Alignment.BottomStart,
+            label = "tabBarInline",
+        ) { inline ->
+            val shared = Modifier.sharedElement(rememberSharedContentState("tabGroup"), this@AnimatedContent)
+            if (inline) {
+                InlineTab(tabs.getOrNull(selectedIndex), backdrop, shared) { AppChrome.navInline = false }
+            } else {
+                ExpandedTabBar(tabs, selectedIndex, onSelect, backdrop, shared)
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineTab(tab: GlassTab?, backdrop: Backdrop, modifier: Modifier, onClick: () -> Unit) {
+    val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val liquid = com.sound.to.haptics.ui.theme.LocalLiquidGlass.current
+    val surface = if (liquid) {
+        val tintLevel = com.sound.to.haptics.ui.glassTintLevel()
+        val frost = com.sound.to.haptics.ui.glassFrost(tintLevel)
+        val container = com.sound.to.haptics.ui.glassFrostOver(
+            (if (light) Color(0xFFFAFAFA) else Color(0xFF121212)).copy(alpha = tintLevel.coerceIn(0f, 0.4f)),
+            tintLevel,
+            light,
+        )
+        Modifier.drawBackdrop(
+            backdrop = backdrop,
+            shape = { com.kyant.shapes.Capsule() },
+            effects = {
+                vibrancy()
+                if (frost > 0f) colorControls(saturation = 1f - 0.55f * frost)
+                blur(8f.dp.toPx() + 14f.dp.toPx() * frost)
+                lens(12f.dp.toPx(), 12f.dp.toPx())
+            },
+            onDrawSurface = { drawRect(container) },
+        )
+    } else {
+        Modifier
+            .shadow(12.dp, CircleShape)
+            .clip(CircleShape)
+            .background(if (light) Color(0xFFF9F9F9) else Color(0xFF1C1C1E))
+            .border(0.5.dp, if (light) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.1f), CircleShape)
+    }
+    Box(
+        Modifier
+            .padding(start = GLASS_TAB_INLINE_GUTTER - GLASS_TAB_BAR_GUTTER, top = GLASS_TAB_INLINE_LIFT, bottom = GLASS_TAB_INLINE_LIFT)
+            .then(modifier)
+            .size(GLASS_TAB_INLINE_SIZE)
+            .then(surface)
+            .clip(CircleShape)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        tab?.icon?.invoke(GlassAccentRed, true)
+    }
 }
 
 @Composable
@@ -90,10 +170,7 @@ private fun ExpandedTabBar(
         backdrop = backdrop,
         tabsCount = tabs.size,
         accent = GlassAccentRed,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(WindowInsets.navigationBars.asPaddingValues())
-            .padding(horizontal = GLASS_TAB_BAR_GUTTER, vertical = GLASS_TAB_BAR_LIFT),
+        modifier = modifier.fillMaxWidth(),
     ) {
         tabs.forEachIndexed { index, tab ->
             LiquidBottomTab(onClick = { select(index) }) {
@@ -119,8 +196,6 @@ private fun StandardTabBar(tabs: List<GlassTab>, selectedIndex: Int, onSelect: (
     androidx.compose.foundation.layout.BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .padding(WindowInsets.navigationBars.asPaddingValues())
-            .padding(horizontal = GLASS_TAB_BAR_GUTTER, vertical = GLASS_TAB_BAR_LIFT)
             .height(GLASS_TAB_BAR_HEIGHT)
             .shadow(12.dp, CircleShape)
             .clip(CircleShape)

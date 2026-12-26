@@ -181,6 +181,7 @@ class ModuleSource(
                 TrackLog.w(TAG, "${config.displayName}: $moduleId answered with ${format.summary}, which haptics can't use — passing")
                 return@withContext null
             }
+            com.sound.to.haptics.bitchord.data.proxy.ProxyRouter.rememberStreamHost(config.id, url)
             SourceStream(url = url, format = format)
         }
 

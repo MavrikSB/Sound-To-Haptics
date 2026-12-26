@@ -18,8 +18,8 @@ class HapticTimeline(
     val events: List<Event>,
     val textures: List<Texture>,
 ) {
-    enum class Kind { KICK, SNARE, HAT, OTHER, VOCAL }
-    enum class Layer { BASS, MELODY }
+    enum class Kind { KICK, SNARE, HAT, OTHER, VOCAL, BASS, INSTRUMENT, VOCAL_ONLY }
+    enum class Layer { BASS, MELODY, VOCAL, VOICE }
 
     class Event(val timeMs: Int, val kind: Kind, val strength: Float, val sharpness: Float)
 
@@ -27,9 +27,8 @@ class HapticTimeline(
 
     companion object {
         const val FORMAT_VERSION = 1
-        const val ALGO_VERSION = 7
+        const val ALGO_VERSION = 11
         const val SOURCE_DEVICE = 0
-        const val SOURCE_PC = 1
         const val MAX_BYTES = 16 shl 20
         private val MAGIC = "STHT".toByteArray()
 
@@ -79,15 +78,16 @@ object NativeTransient {
     val available: Boolean get() = NativeDsp.available
 
     @JvmStatic
-    external fun analyze(
-        drums: FloatArray,
-        bass: FloatArray?,
-        melody: FloatArray?,
-        other: FloatArray?,
-        sampleRate: Int,
-        separated: Boolean,
-        source: Int,
-    ): ByteArray?
+    external fun features(samples: FloatArray): FloatArray?
+
+    @JvmStatic
+    external fun design(activations: FloatArray, samples: FloatArray, sungShare: ByteArray?): ByteArray?
+
+    @JvmStatic
+    external fun render(timeline: ByteArray, mode: Int, strength: Float, beats: Float, vocals: Float, motorHz: Float, motorQ: Float, rate: Int): ByteArray?
+
+    @JvmStatic
+    external fun pulses(timeline: ByteArray, mode: Int, strength: Float, beats: Float, vocals: Float, motorHz: Float, motorQ: Float, stepMs: Int): ByteArray?
 }
 
 object TimelineStore {
@@ -98,8 +98,13 @@ object TimelineStore {
     fun read(file: File): HapticTimeline? =
         file.takeIf { it.length() in 1..HapticTimeline.MAX_BYTES.toLong() }?.let { runCatching { HapticTimeline.parse(it.readBytes()) }.getOrNull() }
 
-    fun current(continuousOgg: File, wantPc: Boolean): HapticTimeline? =
-        read(fileFor(continuousOgg))?.takeIf { !wantPc || it.source == HapticTimeline.SOURCE_PC }
+    fun current(continuousOgg: File): HapticTimeline? =
+        read(fileFor(continuousOgg))?.takeIf { it.source == HapticTimeline.SOURCE_DEVICE }
+
+    suspend fun build(context: Context, continuousOgg: File, onProgress: (Float) -> Unit): HapticTimeline? {
+        onProgress(0f)
+        return analyzeOnDevice(context, continuousOgg, onProgress)?.also { TransientBake.bake(context, continuousOgg) }
+    }
 
     fun save(continuousOgg: File, bytes: ByteArray): HapticTimeline? {
         val timeline = HapticTimeline.parse(bytes) ?: return null
@@ -131,8 +136,8 @@ object TimelineStore {
                     ch.map(FileChannel.MapMode.READ_ONLY, 0, samples.size * 4L).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(samples)
                 }
                 pcm.delete()
-                val bytes = NativeTransient.analyze(samples, null, null, null, SAMPLE_RATE, false, HapticTimeline.SOURCE_DEVICE)
-                    ?: return@withContext null
+                val heard = HapticNet.listen(context, samples) { onProgress(0.4f + 0.1f * it) } ?: return@withContext null
+                val bytes = NativeTransient.design(heard, samples, SungShare.of(samples) { onProgress(0.5f + 0.45f * it) }) ?: return@withContext null
                 onProgress(1f)
                 save(continuousOgg, bytes)
             } finally {

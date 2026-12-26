@@ -1,5 +1,7 @@
 package com.sound.to.haptics.ui.bitchord
 
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import com.sound.to.haptics.ui.apple.panelFrost
 import android.content.Context
 import android.media.AudioManager
 import android.media.MediaCodecList
@@ -76,6 +78,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import com.sound.to.haptics.ui.apple.InOverlay
 import com.sound.to.haptics.ui.apple.glassCard
 import kotlinx.coroutines.Dispatchers
@@ -224,7 +233,11 @@ private fun readFacts(file: File?): TrackFacts? {
         val channels = format.takeIf { it.containsKey(MediaFormat.KEY_CHANNEL_COUNT) }?.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
         val durationUs = format.takeIf { it.containsKey(MediaFormat.KEY_DURATION) }?.getLong(MediaFormat.KEY_DURATION)
         val kbps = durationUs?.takeIf { it > 0 }?.let { (file.length() * 8_000L / it).toInt() }
-        val decoder = runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format) }.getOrNull()
+        val decoder = runCatching {
+            val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+            codecs.findDecoderForFormat(format)
+                ?: codecs.codecInfos.firstOrNull { info -> !info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) } }?.name
+        }.getOrNull()
         val codec = when {
             mime.endsWith("opus") -> "Opus"
             mime.endsWith("vorbis") -> "Vorbis"
@@ -244,26 +257,36 @@ private fun outputSampleRate(context: Context): Int? =
     (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
         .getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
 
+internal fun sourcePcmKbps(bits: String?, rate: String?): Int? {
+    val depth = bits?.removeSuffix("-bit")?.toIntOrNull() ?: return null
+    val khz = rate?.removeSuffix(" kHz")?.toDoubleOrNull() ?: return null
+    return (khz * depth * 2).toInt()
+}
+
 private fun rateText(hz: Int): String = "${"%.1f".format(Locale.ROOT, hz / 1000f).removeSuffix(".0")} kHz"
 
 @Composable
 fun AudioPipelineCard(
     file: File?,
     isPlaying: Boolean,
-    transientPlaying: Boolean,
-    intensity: Float,
     outputName: String,
     bluetoothMusic: Boolean,
     onDismiss: () -> Unit,
     sourceFormat: String? = null,
+    levels: com.sound.to.haptics.bitchord.data.TrackLevels? = null,
+    routed: android.media.AudioDeviceInfo? = null,
 ) {
     val context = LocalContext.current
-    val sourceCodec = sourceFormat?.substringBefore(" · ")?.takeIf { it.isNotBlank() }
-    val sourceKbps = sourceFormat?.substringAfter(" · ", "")?.removeSuffix(" kbps")?.toIntOrNull()
+    val settings = com.sound.to.haptics.settings.AppSettings.state.collectAsState().value
+    val parts = sourceFormat?.split(" · ").orEmpty()
+    val sourceKbps = parts.firstNotNullOfOrNull { Regex("""^(\d+) kbps$""").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+    val sourceBits = parts.firstOrNull { it.endsWith("-bit") }
+    val sourceRate = parts.firstOrNull { it.endsWith(" kHz") }
+    val sourceName = parts.drop(1).lastOrNull { !it.endsWith(" kbps") && !it.endsWith("-bit") && !it.endsWith(" kHz") }
     val facts by produceState<TrackFacts?>(null, file) { value = withContext(Dispatchers.IO) { readFacts(file) } }
     val outRate = remember { outputSampleRate(context) }
 
-    val flowAlpha by animateFloatAsState(if (isPlaying) 1f else 0f, tween(if (isPlaying) 450 else 320), label = "pipelineFlow")
+    val flowAlpha by animateFloatAsState(if (isPlaying) 1f else 0f, tween(if (isPlaying) 450 else 320, easing = if (isPlaying) androidx.compose.animation.core.LinearOutSlowInEasing else androidx.compose.animation.core.FastOutLinearInEasing), label = "pipelineFlow")
     var pulse by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(isPlaying) {
         if (!isPlaying) { pulse = 0f; return@LaunchedEffect }
@@ -272,6 +295,12 @@ fun AudioPipelineCard(
             anim.snapTo(0f)
             anim.animateTo(1f, tween(2400, easing = LinearEasing)) { pulse = value }
         }
+    }
+    val done = remember { MutableInteractionSource() }
+    val donePressed by done.collectIsPressedAsState()
+    val stageRadius = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.toPx() }
+    val eqPreset = remember(settings.eqPreset) {
+        settings.eqPreset.takeIf { it >= 0 }?.let { com.sound.to.haptics.settings.SessionEffects.info(context, 0)?.presets?.getOrNull(it) }
     }
     var column by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val centers = remember { mutableStateMapOf<Int, Offset>() }
@@ -285,54 +314,89 @@ fun AudioPipelineCard(
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
             contentAlignment = Alignment.Center,
         ) {
-            Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(0.88f).heightIn(max = 640.dp).pointerInput(Unit) {}.glassCard(28)) {
-                Column(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Audio Pipeline", style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, fontWeight = FontWeight.W600), color = Color.White)
-                    Spacer(Modifier.height(4.dp))
-                    Text("Live signal path, decoder to output", fontSize = 15.sp, color = Color.White.copy(alpha = 0.75f), textAlign = TextAlign.Center)
+            Column(Modifier.width(320.dp).pointerInput(Unit) {}.panelFrost(RoundedCornerShape(14.dp), 0.80f)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 19.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Audio Pipeline", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.W600), color = Color.White, textAlign = TextAlign.Center)
+                    Text(
+                        "Live signal path, decoder to output",
+                        modifier = Modifier.padding(top = 4.dp),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                        color = Color.White.copy(alpha = 0.7f),
+                        textAlign = TextAlign.Center,
+                    )
                 }
-                Box(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    Spacer(Modifier.matchParentSize().drawBehind { drawSignalFlow(centers, flowAlpha, pulse) })
+                Box(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Spacer(Modifier.matchParentSize().drawBehind { drawSignalFlow(centers, flowAlpha, pulse, stageRadius) })
                     Column(Modifier.fillMaxWidth().onGloballyPositioned { column = it }) {
                         val f = facts
                         val inRate = f?.sampleRateHz
+                        val activation: (Int) -> Float = { stageActivation(it, pulse, flowAlpha, centers, stageRadius) }
                         PipelineRule()
-                        PipelineSection(0, Icons.AutoMirrored.Rounded.InsertDriveFile, "Track info", column, centers) {
-                            PipelineRow("Source", if (sourceFormat != null) "YouTube Music" else "Haptic track on this phone")
-                            PipelineRow("Format", sourceCodec ?: f?.codec ?: "—")
-                            PipelineRow("Sample Rate", inRate?.let(::rateText) ?: "—")
-                            PipelineRow("Bitrate", sourceKbps?.let { "$it kbps" } ?: if (sourceFormat == null) f?.bitrateKbps?.let { "$it kbps" } ?: "—" else "—")
-                            if (sourceFormat != null) PipelineRow("Haptic File", listOfNotNull(f?.codec, inRate?.let(::rateText)).joinToString(" · ").ifBlank { "—" })
-                            PipelineRow("Channels", when (f?.channels) { 3 -> "Stereo + haptic"; 2 -> "Stereo"; 1 -> "Mono"; null -> "—"; else -> "${f.channels}" })
+                        PipelineSection(0, Icons.AutoMirrored.Rounded.InsertDriveFile, "Track Info", column, centers, activation) {
+                            PipelineRow("Source", if (sourceFormat == null) "Local Storage" else sourceName ?: "YouTube Music")
+                            PipelineRow("Format", parts.firstOrNull() ?: f?.codec ?: "—")
+                            PipelineRow("Bit Depth", sourceBits ?: "—")
+                            PipelineRow("Sample Rate", sourceRate ?: if (parts.firstOrNull() == "Opus") "48 kHz" else if (sourceFormat == null) inRate?.let(::rateText) ?: "—" else "—")
+                            PipelineRow("Bitrate", (sourceKbps ?: f?.bitrateKbps?.takeIf { sourceFormat == null })?.let { "$it kbps" } ?: "—")
+                            PipelineRow("PCM Data Rate", sourcePcmKbps(sourceBits, sourceRate)?.let { "$it kbps" } ?: "—")
+                            PipelineRow("Channels", when (f?.channels) { 2, 3 -> "Stereo"; 1 -> "Mono"; null -> "—"; else -> "${f.channels}" })
                         }
                         PipelineRule()
-                        PipelineSection(1, Icons.Rounded.Memory, "Decoder", column, centers) {
+                        PipelineSection(1, Icons.Rounded.Memory, "Decoder", column, centers, activation) {
                             PipelineRow("Decoder Name", f?.decoder ?: "—")
                             PipelineRow("Format", "16-bit PCM")
                         }
                         PipelineRule()
-                        PipelineSection(2, Icons.Rounded.Tune, "Resampler", column, centers) {
+                        PipelineSection(2, Icons.Rounded.Tune, "Resampler", column, centers, activation) {
                             PipelineRow("I/O Rate", "${inRate?.let(::rateText) ?: "—"} → ${outRate?.let(::rateText) ?: "—"}")
-                            val pass = inRate != null && inRate == outRate
-                            PipelineRow("Type", if (pass) "None" else "Android resampler")
-                            PipelineRow("Quality", if (pass) "Passthrough" else "System")
+                            val known = inRate != null && outRate != null
+                            val pass = known && inRate == outRate
+                            PipelineRow("Type", if (!known) "—" else if (pass) "None" else "Resampler")
+                            PipelineRow("Cutoff", "—")
+                            PipelineRow("Quality", if (!known) "—" else if (pass) "Passthrough" else "Resampled")
                         }
                         PipelineRule()
-                        PipelineSection(3, Icons.Rounded.Vibration, "DSP", column, centers) {
-                            PipelineRow("Haptics", if (transientPlaying) "Transient · drums and bass" else "Continuous")
-                            PipelineRow("Haptic Channel", "Centre channel → vibration motor")
-                            PipelineRow("Intensity", "${(intensity * 100).roundToInt()}%")
+                        PipelineSection(3, Icons.Rounded.GraphicEq, "DSP", column, centers, activation) {
+                            PipelineRow("PCM Format", "PCM16")
+                            PipelineRow("Sample Rate", inRate?.let(::rateText) ?: "—")
+                            PipelineRow("Gain", if (!settings.loudnessNormalization) "Off" else levels?.let { "%+.1f dB".format(Locale.ROOT, it.gainDb()) } ?: "—")
+                            PipelineRow("Measured", levels?.lufs?.let { "%+.1f LUFS".format(Locale.ROOT, it) } ?: "—")
+                            PipelineRow("EQ Preset", if (!settings.eqEnabled) "Flat" else eqPreset ?: "Custom")
+                            PipelineRow("Stereo Expand", if (settings.spatialAudio) "On" else "100%")
+                            PipelineRow("Buffers", "—")
+                            PipelineRow("Output API", "MediaPlayer")
+                            PipelineRow("Bit-exact", "No — re-encoded with the haptic channel")
                         }
                         PipelineRule()
-                        PipelineSection(4, if (bluetoothMusic) Icons.Rounded.Headphones else Icons.Rounded.Speaker, "Output", column, centers) {
-                            PipelineRow("Device", outputName)
-                            PipelineRow("Route", if (bluetoothMusic) "Music on Bluetooth, haptics on this phone" else "Music and haptics on this phone")
-                            PipelineRow("Sample Rate", outRate?.let(::rateText) ?: "—")
+                        PipelineSection(4, Icons.AutoMirrored.Rounded.VolumeUp, "Output Device", column, centers, activation) {
+                            val external = com.sound.to.haptics.BluetoothRoute.external(routed)
+                            val offRoute = bluetoothMusic && external == false
+                            PipelineRow("Device Name", if (offRoute || !bluetoothMusic && external != true) android.os.Build.MODEL else outputName)
+                            PipelineRow(
+                                "Route",
+                                when {
+                                    routed == null -> if (bluetoothMusic) "BLUETOOTH" else "PHONE"
+                                    com.sound.to.haptics.settings.OutputDevices.isBluetooth(routed) -> "BLUETOOTH"
+                                    com.sound.to.haptics.settings.OutputDevices.isUsb(routed) -> "USB"
+                                    routed.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "PHONE"
+                                    routed.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES || routed.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET -> "WIRED"
+                                    else -> "OTHER"
+                                },
+                            )
+                            PipelineRow("Transport", "AudioTrack")
+                            PipelineRow("Direct", "Not Supported (Mixed Path)")
+                            PipelineRow("AudioTrack", inRate?.let { "PCM16 / ${rateText(it)}" } ?: "PCM16")
+                            outRate?.let { PipelineRow("System", "AudioFlinger Mixer ${rateText(it)}") }
+                            if (routed != null && com.sound.to.haptics.settings.OutputDevices.isBluetooth(routed)) {
+                                PipelineRow("Bluetooth", if (routed.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) "A2DP" else "LE Audio")
+                                PipelineRow("Codec", "System Managed")
+                            }
+                            if (offRoute) PipelineRow("Fallback", "Android moved the music off $outputName")
                         }
                     }
                 }
                 Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color.White.copy(alpha = 0.14f)))
-                Box(Modifier.fillMaxWidth().height(56.dp).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().height(44.dp).background(if (donePressed) Color.White.copy(alpha = 0.09f) else Color.Transparent).clickable(interactionSource = done, indication = null, onClick = onDismiss), contentAlignment = Alignment.Center) {
                     Text("Done", fontSize = 17.sp, fontWeight = FontWeight.W600, color = Color.White)
                 }
             }
@@ -340,29 +404,217 @@ fun AudioPipelineCard(
     } }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSignalFlow(centers: Map<Int, Offset>, flowAlpha: Float, pulse: Float) {
-    val points = centers.toSortedMap().values.toList()
-    if (points.size < 2) return
-    val node = 11.5.dp.toPx()
-    val first = points.first()
-    val last = points.last()
-    drawLine(Color.White.copy(alpha = 0.22f), first, last, strokeWidth = 2.dp.toPx())
-    if (flowAlpha > 0f) {
-        val y = first.y + (last.y - first.y) * pulse
-        val tail = 38.dp.toPx()
-        drawLine(
-            Brush.verticalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.95f * flowAlpha)), startY = y - tail, endY = y),
-            Offset(first.x, (y - tail).coerceAtLeast(first.y)),
-            Offset(first.x, y),
-            strokeWidth = 2.25.dp.toPx(),
+private fun DrawScope.drawSignalFlow(
+    stageCenters: Map<Int, Offset>,
+    flowAlpha: Float,
+    pulseProgress: Float,
+    interactionRadiusPx: Float,
+) {
+    if (stageCenters.size < 5) return
+
+    val p0 = stageCenters[0] ?: return
+    val p1 = stageCenters[1] ?: return
+    val p2 = stageCenters[2] ?: return
+    val p3 = stageCenters[3] ?: return
+    val p4 = stageCenters[4] ?: return
+
+    val xCenter = p0.x
+    val y0 = p0.y
+    val y4 = p4.y
+    val totalHeight = y4 - y0
+    if (totalHeight <= 0f) return
+
+    val currentFlowAlpha = flowAlpha
+    val currentProgress = pulseProgress
+    val stagePoints = listOf(p0, p1, p2, p3, p4)
+    val nodeRadius = 11.5.dp.toPx()
+    val busAlpha = if (currentFlowAlpha > 0f) 0.22f + 0.06f * currentFlowAlpha else 0.18f
+    val busStroke = 2.dp.toPx()
+
+    for (i in 0 until stagePoints.size - 1) {
+        val yStart = stagePoints[i].y + nodeRadius
+        val yEnd = stagePoints[i + 1].y - nodeRadius
+        if (yEnd > yStart) {
+            drawLine(
+                color = Color.White.copy(alpha = busAlpha),
+                start = Offset(xCenter, yStart),
+                end = Offset(xCenter, yEnd),
+                strokeWidth = busStroke,
+                cap = StrokeCap.Butt,
+            )
+            if (currentFlowAlpha > 0f) {
+                drawLine(
+                    color = Color.White.copy(alpha = 0.05f * currentFlowAlpha),
+                    start = Offset(xCenter, yStart),
+                    end = Offset(xCenter, yEnd),
+                    strokeWidth = 4.5.dp.toPx(),
+                    cap = StrokeCap.Butt,
+                )
+            }
+        }
+    }
+    if (currentFlowAlpha > 0f && currentProgress <= 0.95f) {
+        val pulseVisibility = if (currentProgress <= 0.85f) {
+            1f
+        } else {
+            (1f - (currentProgress - 0.85f) / 0.10f).coerceIn(0f, 1f)
+        } * currentFlowAlpha
+
+        if (pulseVisibility > 0.01f) {
+            val s = (currentProgress / 0.85f).coerceIn(0f, 1f)
+            val yPulse = y0 + s * totalHeight
+
+            val tailLength = 38.dp.toPx()
+            val leadLength = 8.dp.toPx()
+
+            for (i in 0 until stagePoints.size - 1) {
+                val yStart = stagePoints[i].y + nodeRadius
+                val yEnd = stagePoints[i + 1].y - nodeRadius
+                if (yEnd <= yStart) continue
+
+                val pStart = max(yStart, yPulse - tailLength)
+                val pEnd = min(yEnd, yPulse + leadLength)
+
+                if (pEnd > pStart) {
+                    val haloBrush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Transparent,
+                            0.60f to Color.White.copy(alpha = 0.14f * pulseVisibility),
+                            0.88f to Color.White.copy(alpha = 0.28f * pulseVisibility),
+                            1.0f to Color.Transparent,
+                        ),
+                        startY = yPulse - tailLength,
+                        endY = yPulse + leadLength,
+                    )
+                    drawLine(
+                        brush = haloBrush,
+                        start = Offset(xCenter, pStart),
+                        end = Offset(xCenter, pEnd),
+                        strokeWidth = 6.dp.toPx(),
+                        cap = StrokeCap.Butt,
+                    )
+                    val coreBrush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Transparent,
+                            0.50f to Color.White.copy(alpha = 0.45f * pulseVisibility),
+                            0.86f to Color.White.copy(alpha = 0.98f * pulseVisibility),
+                            1.0f to Color.Transparent,
+                        ),
+                        startY = yPulse - tailLength,
+                        endY = yPulse + leadLength,
+                    )
+                    drawLine(
+                        brush = coreBrush,
+                        start = Offset(xCenter, pStart),
+                        end = Offset(xCenter, pEnd),
+                        strokeWidth = 2.25.dp.toPx(),
+                        cap = StrokeCap.Butt,
+                    )
+                    if (yPulse in yStart..yEnd) {
+                        val headCenter = Offset(xCenter, yPulse)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.35f * pulseVisibility),
+                                    Color.Transparent,
+                                ),
+                                center = headCenter,
+                                radius = 7.dp.toPx(),
+                            ),
+                            radius = 7.dp.toPx(),
+                            center = headCenter,
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.98f * pulseVisibility),
+                            radius = 1.75.dp.toPx(),
+                            center = headCenter,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    for (i in stagePoints.indices) {
+        val stageCenter = Offset(xCenter, stagePoints[i].y)
+        val act = stageActivation(i, currentProgress, currentFlowAlpha, stageCenters, interactionRadiusPx)
+        drawCircle(
+            color = Color(0xFF131315),
+            radius = nodeRadius,
+            center = stageCenter,
         )
-        drawCircle(Color.White.copy(alpha = 0.98f * flowAlpha), radius = 1.75.dp.toPx(), center = Offset(first.x, y))
+        val haloAlpha = 0.10f + 0.24f * act * currentFlowAlpha
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.White.copy(alpha = haloAlpha * 0.40f),
+                    0.45f to Color.White.copy(alpha = haloAlpha),
+                    1.0f to Color.Transparent,
+                ),
+                center = stageCenter,
+                radius = nodeRadius + 5.dp.toPx(),
+            ),
+            radius = nodeRadius + 5.dp.toPx(),
+            center = stageCenter,
+        )
+        if (currentFlowAlpha > 0f && act > 0.02f) {
+            drawCircle(
+                color = Color.White.copy(alpha = 0.20f * act * currentFlowAlpha),
+                radius = nodeRadius + 1.2.dp.toPx(),
+                center = stageCenter,
+                style = Stroke(width = 2.dp.toPx()),
+            )
+        }
+        val ringAlpha = (0.35f + 0.55f * act * currentFlowAlpha).coerceIn(0f, 1f)
+        drawCircle(
+            color = Color.White.copy(alpha = ringAlpha),
+            radius = nodeRadius,
+            center = stageCenter,
+            style = Stroke(width = 1.dp.toPx()),
+        )
+        if (currentFlowAlpha > 0f && act > 0.05f) {
+            drawCircle(
+                color = Color.White.copy(alpha = 0.60f * act * currentFlowAlpha),
+                radius = nodeRadius,
+                center = stageCenter,
+                style = Stroke(width = 1.5.dp.toPx()),
+            )
+        }
     }
-    points.forEachIndexed { i, c ->
-        drawCircle(Color(0xFF131315), radius = node, center = c)
-        val near = if (flowAlpha > 0f) (1f - kotlin.math.abs((first.y + (last.y - first.y) * pulse) - c.y) / (24.dp.toPx())).coerceIn(0f, 1f) * flowAlpha else 0f
-        drawCircle(Color.White.copy(alpha = 0.35f + 0.4f * near), radius = node, center = c, style = Stroke(1.dp.toPx()))
+}
+
+private fun stageActivation(
+    stageIndex: Int,
+    progress: Float,
+    flowAlpha: Float,
+    stageCenters: Map<Int, Offset>,
+    interactionRadiusPx: Float,
+): Float {
+    if (flowAlpha <= 0.001f || stageCenters.size < 5) return 0f
+    val p0 = stageCenters[0] ?: return 0f
+    val p4 = stageCenters[4] ?: return 0f
+    val totalHeight = p4.y - p0.y
+    if (totalHeight <= 0f) return 0f
+
+    val targetY = stageCenters[stageIndex]?.y ?: return 0f
+
+    val yPulse = if (progress <= 0.85f) {
+        val s = (progress / 0.85f).coerceIn(0f, 1f)
+        p0.y + s * totalHeight
+    } else {
+        p4.y
     }
+
+    val dy = abs(yPulse - targetY)
+    if (dy > interactionRadiusPx) return 0f
+
+    val p = 1f - (dy / interactionRadiusPx)
+    val raw = (0.5f - 0.5f * kotlin.math.cos(p * Math.PI.toFloat())).coerceIn(0f, 1f)
+
+    val absorption = if (stageIndex == 4 && progress > 0.85f) {
+        if (progress >= 0.95f) 0f else 1f - ((progress - 0.85f) / 0.10f)
+    } else 1f
+
+    return (raw * absorption * flowAlpha).coerceIn(0f, 1f)
 }
 
 @Composable
@@ -372,6 +624,7 @@ private fun PipelineSection(
     title: String,
     column: LayoutCoordinates?,
     centers: MutableMap<Int, Offset>,
+    activation: (Int) -> Float,
     content: @Composable () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
@@ -385,7 +638,7 @@ private fun PipelineSection(
                     if (!c.isAttached || !parent.isAttached) return@onGloballyPositioned
                     val center = parent.localPositionOf(c, Offset(c.size.width / 2f, c.size.height / 2f))
                     if (centers[index] != center) centers[index] = center
-                },
+                }.graphicsLayer { alpha = 0.8f + 0.2f * activation(index) },
             )
         }
         Spacer(Modifier.width(14.dp))
@@ -393,8 +646,8 @@ private fun PipelineSection(
             Text(
                 title.uppercase(Locale.ROOT),
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.5.sp, fontWeight = FontWeight.W600, letterSpacing = 0.5.sp),
-                color = Color.White.copy(alpha = 0.8f),
-                modifier = Modifier.padding(top = 3.dp),
+                color = Color.White,
+                modifier = Modifier.padding(top = 3.dp).graphicsLayer { alpha = 0.65f + 0.32f * activation(index) },
             )
             Spacer(Modifier.height(7.dp))
             content()

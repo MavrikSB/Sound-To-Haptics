@@ -20,6 +20,7 @@ import com.sound.to.haptics.bitchord.auth.profileId
 import com.sound.to.haptics.bitchord.auth.sessionId
 import com.sound.to.haptics.bitchord.data.Http
 import com.sound.to.haptics.bitchord.data.YtMusicRepository
+import com.sound.to.haptics.haptics.AutoMix
 import com.sound.to.haptics.bitchord.data.innertube.Innertube
 import com.sound.to.haptics.bitchord.data.innertube.PlayerClient
 import com.sound.to.haptics.bitchord.data.innertube.StreamResolver
@@ -44,10 +45,13 @@ import com.sound.to.haptics.settings.HapticEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -64,6 +68,9 @@ import kotlin.coroutines.resumeWithException
 private const val TAG = "BitChord"
 
 private const val DOWNLOAD_CHUNK_BYTES = 1L * 1024 * 1024
+private const val STALE_DOWNLOAD_MS = 10 * 60_000L
+private const val LOOKUP_LATER = "later"
+private const val LOOKUP_NEVER = "never"
 
 private const val CONVERT_TIMEOUT_MS = 600_000L
 
@@ -89,7 +96,7 @@ data class TrackHapticUiState(
     val phoneOutputForced: Boolean = false,
 )
 
-enum class ConvertStage { DOWNLOADING, BUILDING, DETECTING, SENDING_TO_PC, RECEIVING_FROM_PC }
+enum class ConvertStage { DOWNLOADING, BUILDING, DETECTING }
 
 data class ConvertState(
     val trackId: String? = null,
@@ -108,6 +115,8 @@ data class BitChordSongItem(
     val artist: String,
     val thumbnailUrl: String?,
     val durationMs: Long,
+    val userQueued: Boolean = false,
+    val albumName: String? = null,
 )
 
 @kotlinx.serialization.Serializable
@@ -179,6 +188,10 @@ data class BitChordBrowseState(
     val homeShelves: List<HomeShelfItem> = emptyList(),
     val homeLoading: Boolean = false,
     val homeError: String? = null,
+    val libraryShelves: List<com.sound.to.haptics.bitchord.data.model.HomeShelf> = emptyList(),
+    val homeChips: List<com.sound.to.haptics.bitchord.data.model.HomeChip> = emptyList(),
+    val selectedHomeChip: com.sound.to.haptics.bitchord.data.model.HomeChip? = null,
+    val homeChipShelves: List<HomeShelfItem>? = null,
 ) {
     val visibleTracks: List<BitChordSongItem>
         get() = if (query.isNotBlank()) searchResults else libraryTracks
@@ -210,6 +223,9 @@ data class BitChordScreenState(
 )
 
 private const val SLEEP_FADE_MS = 30_000L
+private const val MIX_TICK_MS = 50L
+private const val MIX_PLAN_REFRESH_MS = 1_000L
+private const val FEEL_SETTLE_MS = 700L
 private const val ARTIST_CACHE_SIZE = 12
 private const val SPATIAL_STRENGTH: Short = 1000
 
@@ -224,13 +240,33 @@ internal fun artistFromSubtitle(subtitle: String): String {
     return kept.joinToString(" • ").ifBlank { subtitle }
 }
 
+internal fun readableFormat(stored: String): String {
+    val label = stored.substringBefore(" · ")
+    val codec = Regex("""codecs="?([^",\s]+)""", RegexOption.IGNORE_CASE).find(label)?.groupValues?.get(1)?.lowercase(java.util.Locale.ROOT) ?: return stored
+    val name = when {
+        codec.startsWith("opus") -> "Opus"
+        codec.startsWith("mp4a") -> "AAC"
+        codec.startsWith("ec-3") -> "Dolby Atmos"
+        codec.startsWith("vorbis") -> "Vorbis"
+        codec.startsWith("flac") -> "FLAC"
+        else -> codec.uppercase(java.util.Locale.ROOT)
+    }
+    return name + stored.removePrefix(label)
+}
+
+internal fun isSourceCopy(label: String?): Boolean =
+    label?.substringAfterLast(" · ", "").let { !it.isNullOrBlank() && !it.endsWith("kbps") }
+
 internal fun Song.toItem() = BitChordSongItem(
     videoId = videoId,
     title = title,
     artist = artist,
     thumbnailUrl = thumbnailUrl,
     durationMs = durationMillis(),
-)
+    albumName = albumName,
+).also { if (isVideo) knownVideoIds.add(videoId) }
+
+internal val knownVideoIds: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 
 internal fun UserPlaylist.toItem() = BitChordPlaylistItem(
     id = playlistId,
@@ -263,6 +299,9 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
     }.getOrDefault(emptyList())
 
     private val formatPrefs = appContext.getSharedPreferences("bitchord_stream_formats", Context.MODE_PRIVATE)
+    private val sourceChecked = appContext.getSharedPreferences("bitchord_source_lookups", Context.MODE_PRIVATE)
+        .also { appContext.deleteSharedPreferences("bitchord_source_checked") }
+    private val upgradeLater = java.util.concurrent.ConcurrentHashMap<String, BitChordSongItem>()
     private val pinPrefs = appContext.getSharedPreferences("bitchord_pins", Context.MODE_PRIVATE)
     private val _pinned = MutableStateFlow(pinPrefs.getStringSet("ids", emptySet()).orEmpty().toSet())
     val pinned: StateFlow<Set<String>> = _pinned.asStateFlow()
@@ -288,7 +327,7 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
     private var activeIndex: Int = -1
     private var currentItem: BitChordSongItem? = null
     private var mediaPlayer: MediaPlayer? = null
-    private var hapticOnlyPlayer: MediaPlayer? = null
+    private val karaoke = com.sound.to.haptics.haptics.karaoke.KaraokeSession(appContext, viewModelScope, ::onKaraokeHeard)
     private var lastRequestedItem: BitChordSongItem? = null
     private var lastRequestedQueue: Pair<List<BitChordSongItem>, Int>? = null
 
@@ -299,10 +338,16 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
 
     private val innerTubeReady = viewModelScope.launch(Dispatchers.Default) { BitChordStreamHooks.initInnerTubeX(appContext) }
 
+    private var stopOutputWatch: () -> Unit = {}
+    private var pausedByUser = false
+    private val syncedPlaylists by lazy { appContext.getSharedPreferences("bitchord_synced_playlists", android.content.Context.MODE_PRIVATE) }
+
     init {
         Innertube.appLanguage = { AppSettings.state.value.appLanguage }
         com.sound.to.haptics.bitchord.playback.PlayerPrefs.init(appContext)
         com.sound.to.haptics.bitchord.data.LikeState.init(appContext)
+        runCatching { com.sound.to.haptics.bitchord.data.proxy.ProxySettings.init(appContext) }
+            .onFailure { Log.w(TAG, "proxy init failed", it) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { com.sound.to.haptics.bitchord.data.sources.SourceRegistry.init(appContext) }
                 .onFailure { Log.w(TAG, "sources init failed", it) }
@@ -320,20 +365,24 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
                     val left = deadline - android.os.SystemClock.elapsedRealtime()
                     if (left <= 0) break
                     val level = (left.toFloat() / fadeMs).coerceIn(0f, 1f)
-                    runCatching { mediaPlayer?.setVolume(level, level) }
+                    mediaPlayer?.let { volumeTo(it, level) }
                     delay(250)
                 }
                 if (com.sound.to.haptics.bitchord.playback.SleepTimer.deadline.value != deadline) {
-                    runCatching { mediaPlayer?.setVolume(1f, 1f) }
+                    mediaPlayer?.let { volumeTo(it, 1f) }
                 }
                 if (com.sound.to.haptics.bitchord.playback.SleepTimer.deadline.value == deadline) {
                     com.sound.to.haptics.bitchord.playback.SleepTimer.cancel()
                     if (mediaPlayer?.isPlaying == true) togglePlayPause()
-                    runCatching { mediaPlayer?.setVolume(1f, 1f) }
+                    mediaPlayer?.let { volumeTo(it, 1f) }
                 }
             }
         }
+        com.sound.to.haptics.ui.lockscreen.LockScreenController.attach(appContext, this)
+        com.sound.to.haptics.haptics.karaoke.Karaoke.install(appContext)
+        viewModelScope.launch { com.sound.to.haptics.haptics.karaoke.Karaoke.enabled.drop(1).collect { onKaraoke(it) } }
         restoreSession()
+        refreshOutputs()
         _connection.update { it.copy(isControllerConnected = true) }
         viewModelScope.launch {
             AppSettings.state.map { it.spatialAudio }.distinctUntilChanged().drop(1).collect { applySpatialAudio() }
@@ -353,12 +402,68 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
             AppSettings.state.map { Triple(it.loudnessNormalization, it.loudnessOffOnSpeaker, it.crossfadeSeconds) }.distinctUntilChanged().drop(1).collect { applyVolume() }
         }
         viewModelScope.launch {
-            AppSettings.state.map { it.hapticEngine to it.transientSource }.distinctUntilChanged().drop(1).collect { replayForEngine() }
+            AppSettings.state.map { it.hapticEngine }.distinctUntilChanged().drop(1).collect { replayForEngine() }
+        }
+        viewModelScope.launch {
+            AppSettings.state.map { com.sound.to.haptics.haptics.MotorTrack.settingsKey(transient = true, it) }.distinctUntilChanged().drop(1).collectLatest {
+                delay(FEEL_SETTLE_MS)
+                applyFeel()
+            }
         }
 
         viewModelScope.launch {
             AppSettings.state.map { it.hapticStrength }.distinctUntilChanged().collect { strength ->
                 _haptics.update { it.copy(sensitivity = strength) }
+            }
+        }
+        stopOutputWatch = com.sound.to.haptics.settings.OutputDevices.watch(
+            appContext,
+            onBluetoothConnected = {
+                if (!pausedByUser && convertJob?.isActive != true && mediaPlayer?.isPlaying != true && currentItem != null) togglePlayPause()
+            },
+            onUsbChanged = {
+                if (AppSettings.state.value.preferUsbDac && mediaPlayer?.isPlaying == true) setOutputToPhone(_haptics.value.phoneOutputForced, force = true)
+            },
+            onNoisy = ::pauseForRouteLoss,
+            onBluetoothLost = ::onBluetoothLost,
+            onBluetoothSettled = ::onBluetoothSettled,
+        )
+        viewModelScope.launch {
+            while (true) {
+                delay(60_000L)
+                if (AppSettings.state.value.syncDownloadedPlaylists) syncDownloadedPlaylists()
+                delay(PLAYLIST_SYNC_MS - 60_000L)
+            }
+        }
+    }
+
+    fun routedOutput(): AudioDeviceInfo? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) runCatching { mediaPlayer?.routedDevice }.getOrNull() else null
+
+    private suspend fun syncDownloadedPlaylists() {
+        if (playlistDownloadJob?.isActive == true || convertJob?.isActive == true) return
+        if (AppSettings.state.value.wifiOnlyDownloads && onMeteredNetwork()) return
+        val app = getApplication<Application>()
+        for ((id, name) in syncedPlaylists.all) {
+            if (!AppSettings.state.value.syncDownloadedPlaylists) return
+            val songs = withContext(Dispatchers.IO) {
+                if (com.sound.to.haptics.bitchord.data.remote.MusicServers.isLibrary(id)) {
+                    runCatching { com.sound.to.haptics.bitchord.data.remote.MusicServers.songs(id).map { it.toItem() } }.getOrNull()
+                } else {
+                    (YtMusicRepository.browseSongs("VL$id").getOrNull() ?: YtMusicRepository.browseSongs(id).getOrNull())?.songs?.map { it.toItem() }
+                }
+            }.orEmpty()
+            for (song in songs.filter { it.videoId.isNotBlank() && !cache.exists(it.videoId) }.distinctBy { it.videoId }) {
+                if (!AppSettings.state.value.syncDownloadedPlaylists || convertJob?.isActive == true) return
+                try {
+                    innerTubeReady.join()
+                    val downloaded = downloadAndEncode(app, song, forDownload = true, patient = true)
+                    cleanupQuietly(downloaded, File(app.cacheDir, "${downloaded.name}.tmp"))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "playlist sync of ${song.videoId} from $name failed", e)
+                }
             }
         }
     }
@@ -485,6 +590,10 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
                 homeShelves = emptyList(),
                 homeLoading = false,
                 homeError = null,
+                libraryShelves = emptyList(),
+                homeChips = emptyList(),
+                selectedHomeChip = null,
+                homeChipShelves = null,
             )
         }
     }
@@ -684,26 +793,8 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             val result = homeAsync.await()
-            val shelves = result.getOrNull()?.shelves.orEmpty()
-                .filter { it.items.isNotEmpty() }
-                .map { shelf ->
-                    HomeShelfItem(
-                        title = shelf.title,
-                        subtitle = shelf.subtitle,
-                        isList = shelf.layout == com.sound.to.haptics.bitchord.data.model.ShelfLayout.LIST,
-                        items = shelf.items.filterNot { it.isVideo && it.videoId == null }.mapIndexed { i, item ->
-                            HomeTileItem(
-                                key = "${shelf.title}:${item.videoId ?: item.browseId ?: i}:$i",
-                                title = item.title,
-                                subtitle = item.subtitle,
-                                thumbnailUrl = item.thumbnailUrl,
-                                videoId = item.videoId,
-                                browseId = item.browseId,
-                            )
-                        },
-                    )
-                }
-                .filter { it.items.isNotEmpty() }
+            val shelves = result.getOrNull()?.shelves.orEmpty().toHomeItems()
+            result.getOrNull()?.chips?.takeIf { it.isNotEmpty() }?.let { chips -> _browse.update { it.copy(homeChips = chips) } }
             if (shelves.isNotEmpty()) {
                 withContext(Dispatchers.IO) { runCatching { homeShelvesFile().writeText(topPicksJson.encodeToString(homeShelvesSerializer, shelves)) } }
             }
@@ -716,6 +807,57 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
                     } else null,
                 )
             }
+        }
+    }
+
+    private fun List<com.sound.to.haptics.bitchord.data.model.HomeShelf>.toHomeItems(): List<HomeShelfItem> =
+        map { shelf ->
+            HomeShelfItem(
+                title = shelf.title,
+                subtitle = shelf.subtitle,
+                isList = shelf.layout == com.sound.to.haptics.bitchord.data.model.ShelfLayout.LIST,
+                items = shelf.items.filterNot { it.isVideo && it.videoId == null }.mapIndexed { i, item ->
+                    if (item.isVideo) item.videoId?.let(knownVideoIds::add)
+                    HomeTileItem(
+                        key = "${shelf.title}:${item.videoId ?: item.browseId ?: i}:$i",
+                        title = item.title,
+                        subtitle = item.subtitle,
+                        thumbnailUrl = item.thumbnailUrl,
+                        videoId = item.videoId,
+                        browseId = item.browseId,
+                    )
+                },
+            )
+        }.filter { it.items.isNotEmpty() }
+
+    private var homeChipJob: Job? = null
+
+    fun selectHomeChip(chip: com.sound.to.haptics.bitchord.data.model.HomeChip?) {
+        homeChipJob?.cancel()
+        _browse.update { it.copy(selectedHomeChip = chip, homeChipShelves = null) }
+        if (chip == null) return
+        homeChipJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { YtMusicRepository.home(chip.params) }
+            if (_browse.value.selectedHomeChip != chip) return@launch
+            if (result.isFailure) toast("Couldn't load ${chip.title}")
+            _browse.update { it.copy(homeChipShelves = result.getOrNull()?.shelves.orEmpty().toHomeItems()) }
+        }
+    }
+
+    fun openLibraryItem(item: com.sound.to.haptics.bitchord.data.model.ShelfItem) {
+        val id = item.browseId ?: return
+        when {
+            id == YtMusicRepository.LIKED_MUSIC -> openLikedSongs()
+            id.startsWith("VL") -> openPlaylist(BitChordPlaylistItem(id.removePrefix("VL"), item.title, item.thumbnailUrl, item.subtitle))
+            else -> openBrowse(id, item.title, item.thumbnailUrl)
+        }
+    }
+
+    fun createPlaylist(title: String, privacy: com.sound.to.haptics.bitchord.data.model.PlaylistPrivacy) {
+        viewModelScope.launch {
+            val made = withContext(Dispatchers.IO) { YtMusicRepository.createPlaylist(title, privacy) }
+            toast(if (made.isSuccess) "Created $title" else "Couldn't create $title")
+            if (made.isSuccess) loadLibrary()
         }
     }
 
@@ -773,6 +915,7 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
             _browse.update {
                 it.copy(
                     libraryTracks = libraryTracks,
+                    libraryShelves = library?.shelves ?: it.libraryShelves,
                     recentlyPlayed = (localRecents + historyItems).distinctBy { r -> r.videoId }.take(RECENTS_LIMIT),
                     playlists = playlists.orEmpty().map { it.toItem() },
                     status = BrowseStatus.IDLE,
@@ -973,21 +1116,56 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         playQueue(queue, startIndex)
     }
 
-    private val timelinePlayer = com.sound.to.haptics.haptics.timeline.TimelinePlayer(application)
+    private val motor = com.sound.to.haptics.haptics.MotorPlayer(application)
 
     private fun transientWanted(): Boolean = AppSettings.state.value.hapticEngine == HapticEngine.TRANSIENT
 
     private fun currentTimeline(videoId: String): com.sound.to.haptics.haptics.timeline.HapticTimeline? =
-        com.sound.to.haptics.haptics.timeline.TimelineStore.current(
-            cache.fileFor(videoId),
-            AppSettings.state.value.transientSource == com.sound.to.haptics.settings.TransientSource.PC,
-        )
+        com.sound.to.haptics.haptics.timeline.TimelineStore.current(cache.fileFor(videoId))
 
     private fun isReady(videoId: String): Boolean =
         cache.exists(videoId) && com.sound.to.haptics.haptics.HapticLayout.isContinuousCurrent(cache.fileFor(videoId)) &&
-            (!transientWanted() || currentTimeline(videoId) != null)
+            (!transientWanted() || transientBaked(videoId)) && !wantsSourceUpgrade(videoId)
+
+    private fun transientBaked(videoId: String): Boolean =
+        currentTimeline(videoId) != null && com.sound.to.haptics.haptics.timeline.TransientBake.current(cache.fileFor(videoId)) != null
+
+    private fun wantsSourceUpgrade(videoId: String): Boolean =
+        AppSettings.state.value.directSourceStream && downloadCeilingKbps() == Int.MAX_VALUE &&
+            sourceChecked.getString(videoId, null).let { it != LOOKUP_LATER && it != LOOKUP_NEVER && it != sourceStamp() } &&
+            !com.sound.to.haptics.bitchord.data.remote.MusicServers.isRemoteTrack(videoId) &&
+            sourceStamp().isNotEmpty() && !isSourceCopy(formatPrefs.getString(videoId, null))
+
+    private fun sourceStamp(): String =
+        com.sound.to.haptics.bitchord.data.sources.SourceRegistry.active(AppSettings.state.value.exportDownloads).joinToString(",") { it.configId }
+
+    private suspend fun upgradeFromSource(app: Application, head: BitChordSongItem) {
+        if ((app.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager)?.activeNetwork == null) return
+        _convert.update {
+            ConvertState(trackId = head.videoId, title = head.title, artist = head.artist, thumbnailUrl = head.thumbnailUrl, stage = ConvertStage.DOWNLOADING, progress = 0.05f)
+        }
+        replaceFromSource(app, head, patient = false)
+    }
+
+    private suspend fun replaceFromSource(app: Application, song: BitChordSongItem, patient: Boolean): Boolean {
+        val ogg = cache.fileFor(song.videoId)
+        val downloaded = try {
+            downloadAndEncode(app, song, forDownload = AppSettings.state.value.exportDownloads, sourceOnly = true, patient = patient)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.d(TAG, "no better source copy for ${song.videoId}: ${e.message}")
+            return false
+        }
+        cleanupQuietly(downloaded, File(app.cacheDir, "${downloaded.name}.tmp"))
+        com.sound.to.haptics.haptics.automix.AutomixAnalysis.forget(ogg)
+        com.sound.to.haptics.haptics.stems.TransientTrack.delete(ogg)
+        com.sound.to.haptics.haptics.timeline.TimelineStore.delete(ogg)
+        return true
+    }
 
     private fun deleteTrack(videoId: String) {
+        com.sound.to.haptics.haptics.automix.AutomixAnalysis.forget(cache.fileFor(videoId))
         com.sound.to.haptics.haptics.stems.TransientTrack.delete(cache.fileFor(videoId))
         com.sound.to.haptics.haptics.timeline.TimelineStore.delete(cache.fileFor(videoId))
         cache.delete(videoId)
@@ -1018,6 +1196,7 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         }
         _browse.update { it.copy(activeVideoId = start.videoId, queue = items, queueVisible = false) }
         noteRecent(start)
+        if (_browse.value.playingFrom == ChristmasMusic.LABEL) christmas.onSongStarted(start.videoId)
         sessionSeen += start.videoId
         activeVideoId = start.videoId
         activeIndex = startIndex
@@ -1027,11 +1206,8 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         lastRequestedQueue = items to startIndex
         releasePlayers()
         val baked = timeline?.let { com.sound.to.haptics.haptics.timeline.TransientBake.current(ogg) }
-        if (timeline != null && baked == null && com.sound.to.haptics.haptics.timeline.TransientBake.canBake(ogg)) {
-            viewModelScope.launch { com.sound.to.haptics.haptics.timeline.TransientBake.bake(getApplication(), ogg, timeline) }
-        }
         try {
-            playOggFile(baked ?: ogg, timeline.takeIf { baked == null })
+            playOggFile(baked ?: ogg, unbaked = timeline != null && baked == null)
         } catch (e: Exception) {
             Log.w(TAG, "cached haptic track for ${start.videoId} would not open; dropping it", e)
             releasePlayers()
@@ -1045,26 +1221,122 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
 
     fun audioSessionId(): Int = runCatching { mediaPlayer?.audioSessionId ?: 0 }.getOrDefault(0)
 
-    private fun playOggFile(ogg: File, timeline: com.sound.to.haptics.haptics.timeline.HapticTimeline? = null) {
+    private fun playOggFile(ogg: File, unbaked: Boolean) {
         playingFile = ogg
         val ctx = getApplication<Application>().applicationContext
         val btDevice = bluetoothDevice()
-        val useBluetoothSplit = btDevice != null && timeline == null
+        val split = btDevice != null
 
-        mediaPlayer = MediaPlayer().apply {
-            if (useBluetoothSplit) {
-                setAudioAttributes(buildNeutralAudioAttributes())
-                setDataSource(ogg.absolutePath)
-                btDevice.let { setPreferredDevice(it) }
-                setVolume(1.0f, 1.0f)
-            } else {
-                setAudioAttributes(if (timeline != null) buildNeutralAudioAttributes() else buildHapticAudioAttributes())
-                setDataSource(ogg.absolutePath)
-                if (timeline == null || _haptics.value.phoneOutputForced) findBuiltInSpeaker()?.let { speaker ->
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) setPreferredDevice(speaker)
-                }
-                setVolume(1.0f, 1.0f)
+        val adopted = handover?.takeIf { it.first == ogg }?.second
+        if (adopted == null) handover?.let { (_, mixedIn) ->
+            pendingStart = currentItem?.videoId?.let { it to runCatching { mixedIn.currentPosition.toLong() }.getOrDefault(0L) }
+            motor.stop()
+            runCatching { mixedIn.release() }
+        }
+        handover = null
+        mediaPlayer = adopted ?: newPlayer(ogg, btDevice, hapticChannel = !split && !unbaked)
+        splitActive = split
+        timelineDriven = unbaked && !split
+        val startAt = pendingStart?.takeIf { it.first == currentItem?.videoId }?.second ?: 0L
+        pendingStart = null
+        loadLevels(ogg, currentItem?.videoId)
+        applySpatialAudio()
+        mediaPlayer?.let { com.sound.to.haptics.settings.SessionEffects.attach(it.audioSessionId, withSpatial = false) }
+        viewModelScope.launch(Dispatchers.IO) { enforceCacheLimit(null) }
+        if (adopted == null && startAt > 0) runCatching { mediaPlayer?.seekTo(startAt, MediaPlayer.SEEK_CLOSEST) }
+        if (adopted == null) runCatching { mediaPlayer?.start() }
+            .onFailure { Log.w(TAG, "audio player failed to start", it) }
+        followKaraoke(ogg)
+        val started = mediaPlayer
+        if (started != null && (split || unbaked) && motor.available) vibrateBeside(started, currentItem?.videoId)
+        val item = currentItem
+        val duration = mediaPlayer?.duration?.takeIf { it > 0 }?.toLong() ?: item?.durationMs ?: 0L
+        _connection.update {
+            it.copy(
+                isPlaying = true,
+                isBuffering = false,
+                error = null,
+                currentItem = item,
+                positionMs = adopted?.let { p -> runCatching { p.currentPosition.toLong() }.getOrNull() } ?: startAt,
+                durationMs = duration,
+            )
+        }
+        _haptics.update { it.copy(mode = HapticMode.SYNCED, lastError = null) }
+        startProgressTracker()
+        if (AppSettings.state.value.automix) {
+            com.sound.to.haptics.haptics.automix.AutomixAnalysis.request(appContext, activeVideoId?.let(cache::fileFor), duration)
+            prepareNext()
+        }
+        if (adopted != null && pendingEase != null) easeAdopted()
+    }
+
+    private val christmas = ChristmasMusic(appContext)
+    private var christmasJob: Job? = null
+
+    fun playChristmas() {
+        if (christmasJob?.isActive == true) return
+        christmasJob = viewModelScope.launch {
+            val songs = withContext(Dispatchers.IO) { runCatching { christmas.queue() }.getOrNull() }
+            if (songs == null) return@launch toast("Couldn't load the Christmas playlist")
+            playItems(songs, 0, ChristmasMusic.LABEL)
+        }
+    }
+
+    val lockScreenPlaying: Boolean
+        get() = currentItem != null && (_connection.value.isPlaying || _connection.value.isBuffering || _convert.value.active || AppSettings.state.value.lockScreenWhenPaused)
+
+    private fun followKaraoke(ogg: File) {
+        val id = currentItem?.videoId
+        if (karaoke.songId != id) com.sound.to.haptics.haptics.karaoke.Karaoke.enabled.value = false
+        val player = mediaPlayer
+        when {
+            com.sound.to.haptics.haptics.karaoke.Karaoke.enabled.value && player != null && id != null -> karaoke.attach(player, ogg, id, loudnessScale)
+            AppSettings.state.value.karaokeFeature -> karaoke.prepare(ogg)
+        }
+    }
+
+    private fun onKaraokeHeard(position: ((Long) -> Double?)?): Boolean {
+        val player = mediaPlayer
+        if (position != null && player != null && !motor.active && motor.available && !timelineDriven && transientWanted()) vibrateBeside(player, activeVideoId)
+        motor.listenTo(position)
+        return position != null && motor.active
+    }
+
+    private fun onKaraoke(on: Boolean) {
+        if (!on) {
+            karaoke.detach()
+            karaoke.songId = null
+            if (motor.active && !splitActive) {
+                motor.stop()
+                com.sound.to.haptics.haptics.timeline.TransientWatch.interrupted()
             }
+            applySpatialAudio()
+            com.sound.to.haptics.settings.SessionEffects.apply()
+            applyVolume()
+            return
+        }
+        if (mixJob != null) cancelMix()
+        val id = currentItem?.videoId ?: return
+        karaoke.songId = id
+        val player = mediaPlayer ?: return
+        if (easeJob?.isActive == true) {
+            easeJob?.cancel()
+            runCatching { player.playbackParams = player.playbackParams.setSpeed(1f) }
+        }
+        playingFile?.let { karaoke.attach(player, it, id, loudnessScale) }
+    }
+
+    private fun newPlayer(ogg: File, device: AudioDeviceInfo?, hapticChannel: Boolean): MediaPlayer =
+        MediaPlayer().apply {
+            setAudioAttributes(if (hapticChannel) buildHapticAudioAttributes() else buildNeutralAudioAttributes())
+            setDataSource(ogg.absolutePath)
+            val pinned = when {
+                device != null -> device.takeIf(com.sound.to.haptics.settings.OutputDevices::isUsb)
+                hapticChannel || _haptics.value.phoneOutputForced -> findBuiltInSpeaker()
+                else -> null
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && pinned != null) setPreferredDevice(pinned)
+            setVolume(1.0f, 1.0f)
             setOnErrorListener { _, what, extra ->
                 _connection.update {
                     it.copy(
@@ -1078,69 +1350,263 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
             setOnCompletionListener { onPlaybackCompleted() }
             prepare()
         }
-        hapticOnlyPlayer = null
-        splitActive = useBluetoothSplit
-        loadLevels(ogg, _connection.value.currentItem?.videoId)
-        applySpatialAudio()
-        viewModelScope.launch(Dispatchers.IO) { enforceCacheLimit(null) }
-        if (useBluetoothSplit) {
-            mediaPlayer?.setVolume(0f, 0f)
-            attachHapticLeg(ogg)
+
+    private var incoming: Pair<File, MediaPlayer>? = null
+    private var handover: Pair<File, MediaPlayer>? = null
+    private var mixJob: Job? = null
+    private var mixNextIndex = -1
+    private var prepareJob: Job? = null
+
+    private var preparedFor: String? = null
+
+    private fun prepareNext() {
+        prepareJob?.cancel()
+        upgradeJob?.cancel()
+        currentItem?.takeIf { sourceChecked.getString(it.videoId, null) == LOOKUP_LATER }?.let { upgradeLater[it.videoId] = it }
+        val next = _browse.value.queue.getOrNull(activeIndex + 1) ?: return
+        val id = next.videoId.takeIf { it.isNotBlank() } ?: return
+        preparedFor = id
+        prepareJob = viewModelScope.launch(Dispatchers.Default.limitedParallelism(AppSettings.state.value.automixPerformance.threads)) {
+            val app = getApplication<Application>()
+            try {
+                if (!cache.exists(id)) {
+                    if (AppSettings.state.value.wifiOnlyDownloads && onMeteredNetwork()) return@launch
+                    innerTubeReady.join()
+                    val downloaded = downloadAndEncode(app, next, forDownload = AppSettings.state.value.exportDownloads)
+                    cleanupQuietly(downloaded, File(app.cacheDir, "${downloaded.name}.tmp"))
+                }
+                com.sound.to.haptics.haptics.automix.AutomixAnalysis.request(app, cache.fileFor(id), next.durationMs)
+                prepareTransient(app, id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "background prepare of $id failed", e)
+            }
+            upgradeWaiting(app, id)
         }
-        runCatching { mediaPlayer?.start() }
-            .onFailure { Log.w(TAG, "audio player failed to start", it) }
-        val started = mediaPlayer
-        if (timeline != null && started != null) timelinePlayer.start(timeline, com.sound.to.haptics.haptics.timeline.PlayerClock(started))
-        val item = currentItem
-        val duration = mediaPlayer?.duration?.takeIf { it > 0 }?.toLong() ?: item?.durationMs ?: 0L
-        _connection.update {
-            it.copy(
-                isPlaying = true,
-                isBuffering = false,
-                error = null,
-                currentItem = item,
-                positionMs = 0L,
-                durationMs = duration,
-            )
-        }
-        _haptics.update { it.copy(mode = HapticMode.SYNCED, lastError = null) }
-        startProgressTracker()
     }
 
-    private var hapticLegJob: Job? = null
+    private suspend fun prepareTransient(app: Application, id: String) {
+        if (!transientWanted()) return
+        val ogg = cache.fileFor(id)
+        if (currentTimeline(id) == null) com.sound.to.haptics.haptics.timeline.TimelineStore.build(app, ogg) {}
+        if (currentTimeline(id) != null && com.sound.to.haptics.haptics.timeline.TransientBake.current(ogg) == null) {
+            com.sound.to.haptics.haptics.timeline.TransientBake.bake(app, ogg)
+        }
+    }
 
-    private fun attachHapticLeg(ogg: File) {
-        hapticLegJob?.cancel()
-        hapticLegJob = viewModelScope.launch {
-            val app = getApplication<Application>()
-            val main = mediaPlayer ?: return@launch
-            val mutedSince = android.os.SystemClock.elapsedRealtime()
-            val hapticOnly = try {
-                withTimeoutOrNull(15_000L) { com.sound.to.haptics.haptics.HapticLayout.makeHapticOnly(app, ogg) }
-            } finally {
-                if (mediaPlayer === main) {
-                    runCatching { main.seekTo((main.currentPosition - (android.os.SystemClock.elapsedRealtime() - mutedSince)).toInt().coerceAtLeast(0)) }
-                    runCatching { main.setVolume(1f, 1f) }
-                }
+    private var upgradeJob: Job? = null
+
+    private fun upgradeWaiting(app: Application, next: String) {
+        val song = upgradeLater.values.firstOrNull { it.videoId != next && it.videoId != activeVideoId } ?: return
+        if (AppSettings.state.value.wifiOnlyDownloads && onMeteredNetwork()) return
+        upgradeJob = viewModelScope.launch(Dispatchers.Default) {
+            try {
+                if (cache.exists(song.videoId) && replaceFromSource(app, song, patient = true)) prepareTransient(app, song.videoId)
+                upgradeLater.remove(song.videoId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "background upgrade of ${song.videoId} failed", e)
             }
-            if (hapticOnly == null || mediaPlayer !== main || playingFile != ogg || hapticOnlyPlayer != null) return@launch
-            val leg = runCatching {
-                MediaPlayer().apply {
-                    setAudioAttributes(buildHapticAudioAttributes())
-                    setDataSource(hapticOnly.absolutePath)
-                    findBuiltInSpeaker()?.let { speaker ->
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) setPreferredDevice(speaker)
-                    }
-                    setOnErrorListener { _, what, extra ->
-                        Log.e(TAG, "BitChord haptic leg failed (decoder error $what/$extra)")
-                        true
-                    }
-                    prepare()
-                }
-            }.onFailure { Log.w(TAG, "haptic leg failed to prepare", it) }.getOrNull() ?: return@launch
-            hapticOnlyPlayer = leg
-            com.sound.to.haptics.haptics.HapticLegSync.startAligned(main, leg)
-            com.sound.to.haptics.haptics.HapticLegSync.follow(main, leg) { mediaPlayer === main && hapticOnlyPlayer === leg }
+        }
+    }
+
+    private var mixRun: com.sound.to.haptics.haptics.automix.AutomixEngine.Run? = null
+    private var mixPlanCache: Triple<String, Long, com.sound.to.haptics.haptics.automix.MixPlan?>? = null
+    private var pendingEase: com.sound.to.haptics.haptics.automix.MixPlan? = null
+    private var easeJob: Job? = null
+
+    private var mixReady: Triple<String, Boolean, Long>? = null
+
+    private fun readyToMix(videoId: String): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        mixReady?.takeIf { it.first == videoId && now < it.third }?.let { return it.second }
+        return isReady(videoId).also { mixReady = Triple(videoId, it, now + MIX_PLAN_REFRESH_MS) }
+    }
+
+    private fun maybeStartMix(player: MediaPlayer, position: Long, duration: Long) {
+        if (mixJob != null || player !== mediaPlayer) return
+        if (com.sound.to.haptics.haptics.karaoke.Karaoke.enabled.value) return com.sound.to.haptics.haptics.automix.MixOverview.clear()
+        if (_browse.value.repeatMode == com.sound.to.haptics.bitchord.playback.RepeatModes.ONE) return com.sound.to.haptics.haptics.automix.MixOverview.clear()
+        if (com.sound.to.haptics.bitchord.playback.SleepTimer.afterTrack.value) return com.sound.to.haptics.haptics.automix.MixOverview.clear()
+        val nextIndex = _browse.value.queue.indices.firstOrNull { it == activeIndex + 1 }
+            ?: if (_browse.value.repeatMode == com.sound.to.haptics.bitchord.playback.RepeatModes.ALL && _browse.value.queue.size > 1) 0 else return com.sound.to.haptics.haptics.automix.MixOverview.clear()
+        val next = _browse.value.queue.getOrNull(nextIndex) ?: return
+        val currentId = activeVideoId ?: return
+        val current = currentItem
+        val currentFile = cache.fileFor(currentId)
+        val nextFile = cache.fileFor(next.videoId)
+        fun overview(plan: com.sound.to.haptics.haptics.automix.MixPlan?, waiting: Boolean) = com.sound.to.haptics.haptics.automix.MixOverview.publish(
+            overviewTrack(currentFile, current?.title.orEmpty(), current?.artist.orEmpty(), current?.thumbnailUrl, duration, false),
+            overviewTrack(nextFile, next.title, next.artist, next.thumbnailUrl, next.durationMs, waiting),
+            plan,
+        )
+        if (!readyToMix(next.videoId)) {
+            if (nextIndex == activeIndex + 1 && preparedFor != next.videoId) prepareNext()
+            return overview(null, waiting = prepareJob?.isActive == true && preparedFor == next.videoId)
+        }
+        val bt = bluetoothDevice()
+        val key = "$currentId>${next.videoId}>${bt == null && !splitActive}"
+        val cached = mixPlanCache
+        val plan = if (cached != null && cached.first == key && kotlin.math.abs(cached.second - position) < MIX_PLAN_REFRESH_MS) cached.third else {
+            com.sound.to.haptics.haptics.automix.AutomixAnalysis.request(appContext, currentFile, duration)
+            com.sound.to.haptics.haptics.automix.AutomixAnalysis.request(appContext, nextFile, next.durationMs)
+            com.sound.to.haptics.haptics.automix.AutomixEngine.plan(
+                current = com.sound.to.haptics.haptics.automix.AutomixAnalysis.analysisFor(currentFile),
+                next = com.sound.to.haptics.haptics.automix.AutomixAnalysis.analysisFor(nextFile),
+                currentTrack = com.sound.to.haptics.haptics.automix.TransitionTrackInfo(currentId, duration, current?.title.orEmpty(), current?.artist.orEmpty()),
+                nextTrack = com.sound.to.haptics.haptics.automix.TransitionTrackInfo(next.videoId, next.durationMs, next.title, next.artist),
+                positionMs = position,
+                durationMs = duration,
+                allowTempo = bt == null && !splitActive,
+                fallbackBeatMs = AutoMix.beatMs(currentTimeline(currentId)),
+            ).also {
+                mixPlanCache = Triple(key, position, it)
+                overview(it, waiting = false)
+            }
+        }
+        if (plan == null) return
+        if (!com.sound.to.haptics.haptics.automix.AutomixEngine.shouldArm(plan, position)) return
+        val ogg = cache.fileFor(next.videoId)
+        val timeline = if (transientWanted()) currentTimeline(next.videoId) else null
+        val baked = timeline?.let { com.sound.to.haptics.haptics.timeline.TransientBake.current(ogg) }
+        if (timeline != null && baked == null) return
+        val file = baked ?: ogg
+        val inc = runCatching { newPlayer(file, bt, hapticChannel = bt == null) }
+            .onFailure { Log.w(TAG, "automix could not open ${next.videoId}", it) }.getOrNull() ?: return
+        runCatching { inc.setVolume(0f, 0f) }
+        incoming = file to inc
+        mixNextIndex = nextIndex
+        mixPlanCache = null
+        player.setOnCompletionListener { finishMix() }
+        val run = com.sound.to.haptics.haptics.automix.AutomixEngine.Run(player, inc, plan) { setPlayerVolume(player, it) }
+        mixRun = run
+        mixJob = viewModelScope.launch {
+            run.run { progress, playing ->
+                if (progress > 0.5f && motor.isFollowing(player)) vibrateBeside(inc, next.videoId)
+                AutoMix.state.value = AutoMix.Blend(
+                    next.title,
+                    next.artist,
+                    next.thumbnailUrl,
+                    progress,
+                    plan.beatMs,
+                    playing,
+                    smart = plan.smart,
+                    style = plan.style,
+                    outgoingBpm = plan.outgoingBpm,
+                    incomingBpm = plan.incomingBpm,
+                    outgoingKey = plan.outgoingKey,
+                    incomingKey = plan.incomingKey,
+                )
+            }
+            finishMix()
+        }
+    }
+
+    private fun overviewTrack(file: File, title: String, artist: String, art: String?, durationMs: Long, waiting: Boolean) =
+        com.sound.to.haptics.haptics.automix.MixTrack(
+            file, title, artist, art, durationMs,
+            com.sound.to.haptics.haptics.automix.AutomixAnalysis.analysisFor(file),
+            waiting || com.sound.to.haptics.haptics.automix.AutomixAnalysis.pending(file),
+        )
+
+    private fun finishMix() {
+        val inc = incoming ?: return
+        val run = mixRun
+        incoming = null
+        mixRun = null
+        if (run?.started != true) {
+            run?.release()
+            runCatching { inc.second.release() }
+            mixJob?.cancel()
+            mixJob = null
+            AutoMix.state.value = null
+            mediaPlayer?.setOnCompletionListener { onPlaybackCompleted() }
+            onPlaybackCompleted()
+            return
+        }
+        run.release()
+        val job = mixJob
+        mixJob = null
+        AutoMix.state.value = null
+        pendingEase = run.plan.takeIf { it.rate != 1.0 }
+        handover = inc
+        startPlayback(_browse.value.queue, mixNextIndex)
+        handover?.second?.let { runCatching { it.release() } }
+        handover = null
+        pendingEase = null
+        job?.cancel()
+    }
+
+    private fun easeAdopted() {
+        val plan = pendingEase ?: return
+        pendingEase = null
+        val player = mediaPlayer ?: return
+        easeJob?.cancel()
+        easeJob = viewModelScope.launch {
+            com.sound.to.haptics.haptics.automix.AutomixEngine.ease(player, plan.rate, plan.easeBeatMs) { mediaPlayer === player }
+        }
+    }
+
+    private fun cancelMix() {
+        val job = mixJob
+        mixJob = null
+        job?.cancel()
+        mixRun?.release()
+        mixRun = null
+        incoming?.second?.let { runCatching { it.release() } }
+        incoming = null
+        AutoMix.state.value = null
+        mediaPlayer?.let { p ->
+            p.setOnCompletionListener { onPlaybackCompleted() }
+            setPlayerVolume(p, 1f)
+            if (motor.active) vibrateBeside(p, activeVideoId)
+        }
+    }
+
+    private fun vibrateBeside(player: MediaPlayer, videoId: String?) {
+        val app = getApplication<Application>()
+        val transient = transientWanted() && currentTimeline(videoId ?: return) != null
+        motor.follow(player, cache.fileFor(videoId ?: return), transient)
+        if (transient) return
+        val queue = _browse.value.queue
+        val next = queue.getOrNull(queue.indexOfFirst { it.videoId == videoId } + 1)?.videoId?.takeIf(cache::exists) ?: return
+        viewModelScope.launch(Dispatchers.Default) { runCatching { com.sound.to.haptics.haptics.MotorTrack.load(app, cache.fileFor(next), transient = false) } }
+    }
+
+    private var timelineDriven = false
+    private var feelStale = false
+    private var pendingStart: Pair<String, Long>? = null
+    private var pausedByRouteLoss = false
+
+    private fun routeStale(): Boolean =
+        mediaPlayer != null && (feelStale || !timelineDriven && splitActive != (bluetoothDevice() != null))
+
+    private fun onBluetoothLost() {
+        if (bluetoothDevice() == null) pauseForRouteLoss()
+    }
+
+    private fun pauseForRouteLoss() {
+        val player = mediaPlayer ?: return
+        if (_haptics.value.phoneOutputForced || !runCatching { player.isPlaying }.getOrDefault(false)) return
+        if (!splitActive && !timelineDriven) return
+        if (mixJob != null) cancelMix()
+        pausedByRouteLoss = true
+        runCatching { player.pause() }
+        motor.resync()
+        _connection.update { it.copy(isPlaying = false) }
+    }
+
+    private fun onBluetoothSettled() {
+        refreshOutputs()
+        val player = mediaPlayer ?: return
+        val device = bluetoothDevice()
+        val resume = pausedByRouteLoss && device != null
+        pausedByRouteLoss = false
+        when {
+            resume -> if (!runCatching { player.isPlaying }.getOrDefault(true)) togglePlayPause()
+            routeStale() && runCatching { player.isPlaying }.getOrDefault(false) -> replayForEngine()
         }
     }
 
@@ -1155,7 +1621,7 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         .build()
 
     private fun bluetoothDevice(): AudioDeviceInfo? =
-        if (_haptics.value.phoneOutputForced) null else connectedBluetoothDevice()
+        if (_haptics.value.phoneOutputForced) null else connectedBluetoothDevice() ?: com.sound.to.haptics.settings.OutputDevices.preferredUsbDac(audioManager)
 
     private fun connectedBluetoothDevice(): AudioDeviceInfo? = com.sound.to.haptics.BluetoothRoute.mediaDevice(audioManager)
 
@@ -1176,17 +1642,16 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
                 it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
         }
 
-    private fun replayForEngine() {
+    private fun replayForEngine(play: Boolean = runCatching { mediaPlayer?.isPlaying }.getOrNull() ?: false) {
         val player = mediaPlayer ?: return
         val item = currentItem ?: return
         val queue = _browse.value.queue.ifEmpty { listOf(item) }
         val index = queue.indexOfFirst { it.videoId == item.videoId }.coerceAtLeast(0)
         val position = runCatching { player.currentPosition.toLong() }.getOrDefault(0L)
-        val wasPlaying = runCatching { player.isPlaying }.getOrDefault(false)
+        pendingStart = item.videoId to position
         if (isReady(item.videoId)) {
             startPlayback(queue, index)
-            seekTo(position)
-            if (!wasPlaying) mediaPlayer?.let { if (it.isPlaying) togglePlayPause() }
+            if (!play) mediaPlayer?.let { if (it.isPlaying) togglePlayPause() }
         } else {
             releasePlayers()
             _connection.update { it.copy(isPlaying = false) }
@@ -1194,20 +1659,47 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private suspend fun applyFeel() {
+        mixJob?.join()
+        val id = activeVideoId?.takeIf { transientWanted() && mediaPlayer != null && convertJob?.isActive != true && currentTimeline(it) != null } ?: return
+        _haptics.update { it.copy(transientApplying = true) }
+        try {
+            com.sound.to.haptics.haptics.timeline.TransientBake.bake(appContext, cache.fileFor(id))
+            val player = mediaPlayer?.takeIf { activeVideoId == id } ?: return
+            when {
+                motor.active && !timelineDriven -> prepareNext()
+                player.isPlaying -> replayForEngine()
+                else -> feelStale = true
+            }
+        } finally {
+            _haptics.update { it.copy(transientApplying = false) }
+        }
+    }
+
     private fun releasePlayers() {
-        timelinePlayer.stop()
-        hapticLegJob?.cancel()
+        feelStale = false
+        mixJob?.cancel()
+        mixJob = null
+        mixRun?.release()
+        mixRun = null
+        easeJob?.cancel()
+        easeJob = null
+        incoming?.second?.let { runCatching { it.release() } }
+        incoming = null
+        AutoMix.state.value = null
+        com.sound.to.haptics.haptics.automix.MixOverview.clear()
+        if (handover == null || !motor.isFollowing(handover?.second)) motor.stop()
+        karaoke.detach(restoreMain = false)
         progressJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         try { mediaPlayer?.release() } catch (_: Exception) {}
         mediaPlayer = null
-        try { hapticOnlyPlayer?.release() } catch (_: Exception) {}
-        hapticOnlyPlayer = null
     }
 
     fun cancelConvert() {
         convertJob?.cancel()
         convertJob = null
+        pendingStart = null
         _convert.value = ConvertState()
     }
 
@@ -1227,7 +1719,7 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
                 if (AppSettings.state.value.wifiOnlyDownloads && onMeteredNetwork()) break
                 try {
                     innerTubeReady.join()
-                    val downloaded = downloadAndEncode(app, song, forDownload = true)
+                    val downloaded = downloadAndEncode(app, song, forDownload = true, patient = true)
                     cleanupQuietly(downloaded, File(app.cacheDir, "${downloaded.name}.tmp"))
                 } catch (e: CancellationException) {
                     throw e
@@ -1240,6 +1732,15 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
 
     private fun beginConvertThenPlay(head: BitChordSongItem, items: List<BitChordSongItem>, startIndex: Int) {
         likedDownloadJob?.cancel()
+        val preparing = prepareJob
+        val underway = preparing?.isActive == true && preparedFor == head.videoId
+        if (!underway) preparing?.cancel()
+        upgradeJob?.cancel()
+        mediaPlayer?.takeIf { runCatching { it.isPlaying }.getOrDefault(false) }?.let { p ->
+            p.pause()
+            motor.resync()
+            _connection.update { it.copy(isPlaying = false) }
+        }
         val videoId = head.videoId
         lastRequestedItem = head
         lastRequestedQueue = items to startIndex
@@ -1249,12 +1750,18 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         fun current() = convertJob === self
         self = viewModelScope.launch {
             previous?.join()
+            if (!underway) preparing?.join()
             val app = getApplication<Application>()
             try {
-                app.cacheDir.listFiles { _, name ->
-                    name.startsWith("bitchord_analyze_") || name.startsWith("bitchord_dl_")
+                app.cacheDir.listFiles { file ->
+                    (file.name.startsWith("bitchord_analyze_") || file.name.startsWith("bitchord_dl_")) &&
+                        System.currentTimeMillis() - file.lastModified() > STALE_DOWNLOAD_MS
                 }?.forEach { runCatching { it.delete() } }
                 withTimeout(CONVERT_TIMEOUT_MS) {
+                    if (underway) {
+                        _convert.value = ConvertState(trackId = videoId, title = head.title, artist = head.artist, thumbnailUrl = head.thumbnailUrl, stage = ConvertStage.DOWNLOADING, progress = 0.05f)
+                        preparing?.join()
+                    }
                     convertThenPlay(head, items, startIndex, app, videoId)
                 }
 
@@ -1264,19 +1771,11 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
                     reportUnplayable("This track couldn't be prepared for playback. Check your connection and tap retry.")
                     return@launch
                 }
-                if (!isReady(videoId)) {
+                if (transientWanted() && currentTimeline(videoId) == null) {
                     reportUnplayable("Transient haptics couldn't be prepared for this track. Tap retry, or switch to Continuous.")
                     return@launch
                 }
                 startPlayback(items, startIndex)
-            } catch (e: com.sound.to.haptics.haptics.timeline.PcLink.Unavailable) {
-                if (!current()) return@launch
-                _convert.value = ConvertState()
-                com.sound.to.haptics.haptics.timeline.PcPrompt.ask { beginConvertThenPlay(head, items, startIndex) }
-            } catch (e: com.sound.to.haptics.haptics.timeline.PcLink.PcException) {
-                if (!current()) return@launch
-                _convert.value = ConvertState()
-                reportUnplayable(e.message ?: "The PC couldn't convert this track. Tap retry.")
             } catch (e: WifiOnlyException) {
                 if (!current()) return@launch
                 _convert.value = ConvertState()
@@ -1311,6 +1810,7 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         app: Application,
         videoId: String,
     ) {
+            if (cache.exists(videoId) && wantsSourceUpgrade(videoId)) upgradeFromSource(app, head)
             if (cache.exists(videoId)) {
                 val cached = cache.fileFor(videoId)
                 if (!com.sound.to.haptics.haptics.HapticLayout.isContinuousCurrent(cached)) {
@@ -1326,7 +1826,8 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
                 _convert.update {
                     ConvertState(trackId = videoId, title = head.title, artist = head.artist, thumbnailUrl = head.thumbnailUrl, stage = ConvertStage.DETECTING, progress = 0.05f)
                 }
-                buildTimeline(app, videoId)
+                val timeline = currentTimeline(videoId)
+                if (timeline != null) com.sound.to.haptics.haptics.timeline.TransientBake.bake(app, cached) else buildTimeline(app, videoId)
                 return
             }
             if (AppSettings.state.value.wifiOnlyDownloads && onMeteredNetwork()) throw WifiOnlyException()
@@ -1353,64 +1854,109 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
             }
     }
 
-    private suspend fun downloadAndEncode(app: Application, song: BitChordSongItem, forDownload: Boolean, onBuilding: () -> Unit = {}): File {
+    private class SongCopy(val file: File? = null, val source: com.sound.to.haptics.bitchord.data.sources.SourcePlayback.Fetched? = null)
+
+    private suspend fun downloadAndEncode(
+        app: Application,
+        song: BitChordSongItem,
+        forDownload: Boolean,
+        sourceOnly: Boolean = false,
+        patient: Boolean = false,
+        onBuilding: () -> Unit = {},
+    ): File {
         val videoId = song.videoId
         val stem = "bitchord_dl_${videoId.filter(Char::isLetterOrDigit).takeLast(32)}_${System.nanoTime()}"
-        val remote = com.sound.to.haptics.bitchord.data.remote.MusicServers.isRemoteTrack(videoId)
-        val fromSource = if (remote) null else com.sound.to.haptics.bitchord.data.sources.SourcePlayback.fetch(
-            dir = app.cacheDir,
-            stem = stem,
-            title = song.title,
-            artist = song.artist,
-            durationMs = song.durationMs,
-            ceilingKbps = downloadCeilingKbps(),
-            forDownload = forDownload,
-            budgetMs = if (forDownload) {
-                com.sound.to.haptics.bitchord.data.sources.SourcePlayback.DOWNLOAD_BUDGET_MS
-            } else {
-                com.sound.to.haptics.bitchord.data.sources.SourcePlayback.PLAY_BUDGET_MS
-            },
-        )
-        if (fromSource != null) {
-            try {
-                val encoded = encodeDownloaded(app, videoId, fromSource.file, onBuilding)
-                formatPrefs.edit().putString(videoId, "${fromSource.format.summary} · ${fromSource.source}").apply()
-                com.sound.to.haptics.bitchord.data.NerdStats.onSourceStream(videoId, fromSource.format, fromSource.source)
-                return encoded
-            } catch (e: CancellationException) {
-                fromSource.file.delete()
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "${fromSource.source} file for $videoId did not convert, using YouTube Music", e)
-            }
+        if (com.sound.to.haptics.bitchord.data.remote.MusicServers.isRemoteTrack(videoId)) {
+            val file = downloading(videoId) { com.sound.to.haptics.bitchord.data.remote.MusicServers.download(videoId, app.cacheDir, stem) }
+            return encodeDownloaded(app, videoId, file, onBuilding)
         }
-        var dlAudio: File? = null
-        try {
-            if (remote) {
-                dlAudio = com.sound.to.haptics.bitchord.data.remote.MusicServers.download(videoId, app.cacheDir, stem)
-            } else {
-                val stream = withContext(Dispatchers.IO) {
-                    StreamResolver.resolveForDownload(videoId, maxKbps = downloadCeilingKbps(), requireM4a = false)
-                }
-                val rawExt = stream.downloadExtension.lowercase().ifBlank { "webm" }
-                rememberFormat(videoId, stream.mimeType, stream.kbps)
-                dlAudio = File(app.cacheDir, "$stem.$rawExt")
-                val url = stream.url
-                if (url.isBlank()) throw IllegalStateException("download resolution returned nothing")
-                val headers = StreamResolver.mediaHeadersFor(url)
-                val spool = File(app.cacheDir, "${dlAudio.name}.tmp")
-                val written = withContext(Dispatchers.IO) { downloadWithHeaders(url, headers, spool, dlAudio) }
-                if (!written) throw IllegalStateException("download produced no bytes")
+        val durationMs = song.durationMs.takeIf { it > 0 }
+            ?: withContext(Dispatchers.IO) { YtMusicRepository.trackLinks(videoId).getOrNull()?.durationMillis() }
+            ?: 0L
+        val fromYouTube: suspend () -> SongCopy = {
+            if (sourceOnly) SongCopy() else SongCopy(downloading(videoId) { downloadFromYouTube(app, song, stem) })
+        }
+        val fromSource: suspend (() -> Unit) -> SongCopy? = { onFound ->
+            com.sound.to.haptics.bitchord.data.sources.SourcePlayback.fetch(
+                dir = app.cacheDir,
+                stem = "${stem}s",
+                title = song.title,
+                artist = song.artist,
+                album = song.albumName,
+                durationMs = durationMs,
+                ceilingKbps = downloadCeilingKbps(),
+                forDownload = forDownload,
+                budgetMs = if (patient) {
+                    com.sound.to.haptics.bitchord.data.sources.SourcePlayback.DOWNLOAD_BUDGET_MS
+                } else {
+                    com.sound.to.haptics.bitchord.data.sources.SourcePlayback.PLAY_BUDGET_MS
+                },
+                onFound = onFound,
+            )?.let { SongCopy(it.file, it) }
+        }
+        val searchable = videoId !in _videoCuts.value && durationMs > 0 && downloadCeilingKbps() == Int.MAX_VALUE && sourceStamp().isNotEmpty()
+        if (sourceOnly && !searchable) sourceChecked.edit().putString(videoId, sourceStamp()).apply()
+        val copy = when {
+            !searchable -> fromYouTube()
+            patient -> (fromSource {} ?: fromYouTube()).also { sourceChecked.edit().putString(videoId, sourceStamp()).apply() }
+            else -> com.sound.to.haptics.bitchord.data.sources.SourceRace.run(
+                scope = viewModelScope + Dispatchers.Default,
+                better = fromSource,
+                spare = fromYouTube,
+                discard = { it.file?.delete() },
+            ).also { sourceChecked.edit().putString(videoId, if (it.gaveUpOnBetter) LOOKUP_LATER else sourceStamp()).apply() }.value
+        }
+        val source = copy.source ?: return encodeDownloaded(app, videoId, copy.file ?: throw IllegalStateException("no source had a better copy"), onBuilding)
+        return try {
+            encodeDownloaded(app, videoId, source.file, onBuilding).also {
+                formatPrefs.edit().putString(videoId, "${source.format.summary} · ${source.source}").apply()
+                com.sound.to.haptics.bitchord.data.NerdStats.onSourceStream(videoId, source.format, source.source)
             }
         } catch (e: CancellationException) {
-            dlAudio?.let { cleanupQuietly(it, File(app.cacheDir, "${it.name}.tmp")) }
+            source.file.delete()
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "download step failed for $videoId", e)
-            dlAudio?.let { cleanupQuietly(it, File(app.cacheDir, "${it.name}.tmp")) }
-            throw IllegalStateException("The track couldn't be downloaded: ${e.message ?: e.javaClass.simpleName}", e)
+            Log.w(TAG, "${source.source} file for $videoId did not convert, using YouTube Music", e)
+            encodeDownloaded(app, videoId, fromYouTube().file ?: throw e, onBuilding)
         }
-        return encodeDownloaded(app, videoId, dlAudio, onBuilding)
+    }
+
+    private suspend fun downloading(videoId: String, fetch: suspend () -> File): File = try {
+        fetch()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "download step failed for $videoId", e)
+        throw IllegalStateException("The track couldn't be downloaded: ${e.message ?: e.javaClass.simpleName}", e)
+    }
+
+    private suspend fun downloadFromYouTube(app: Application, song: BitChordSongItem, stem: String): File {
+        val videoId = song.videoId
+        val streamId = if (AppSettings.state.value.preferMusicOnly && videoId in knownVideoIds && videoId !in _videoCuts.value) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    YtMusicRepository.resolveAudio(Song(videoId = videoId, title = song.title, artist = song.artist, thumbnailUrl = song.thumbnailUrl, isVideo = true)).videoId
+                }.getOrNull()
+            } ?: videoId
+        } else {
+            videoId
+        }
+        val stream = withContext(Dispatchers.IO) {
+            StreamResolver.resolveForDownload(streamId, maxKbps = downloadCeilingKbps(), requireM4a = false)
+        }
+        val url = stream.url
+        if (url.isBlank()) throw IllegalStateException("download resolution returned nothing")
+        rememberFormat(videoId, stream.mimeType, stream.kbps)
+        val file = File(app.cacheDir, "$stem.${stream.downloadExtension.lowercase().ifBlank { "webm" }}")
+        val spool = File(app.cacheDir, "${file.name}.tmp")
+        try {
+            val written = withContext(Dispatchers.IO) { downloadWithHeaders(url, StreamResolver.mediaHeadersFor(url), spool, file) }
+            if (!written) throw IllegalStateException("download produced no bytes")
+        } catch (e: Exception) {
+            cleanupQuietly(file, spool)
+            throw e
+        }
+        return file
     }
 
     private suspend fun encodeDownloaded(app: Application, videoId: String, downloaded: File, onBuilding: () -> Unit): File {
@@ -1441,13 +1987,8 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
 
     private suspend fun buildTimeline(app: Application, videoId: String) {
         val start = _convert.value.progress
-        com.sound.to.haptics.haptics.timeline.PcLink.buildTimeline(app, cache.fileFor(videoId)) { stage, p ->
-            val (next, base, span) = when (stage) {
-                null -> Triple(ConvertStage.DETECTING, 0f, 1f)
-                com.sound.to.haptics.haptics.timeline.PcLink.Stage.SENDING -> Triple(ConvertStage.SENDING_TO_PC, 0f, 0.3f)
-                com.sound.to.haptics.haptics.timeline.PcLink.Stage.RECEIVING -> Triple(ConvertStage.RECEIVING_FROM_PC, 0.3f, 0.7f)
-            }
-            _convert.update { it.copy(stage = next, progress = start + (1f - start) * (base + span * p)) }
+        com.sound.to.haptics.haptics.timeline.TimelineStore.build(app, cache.fileFor(videoId)) { p ->
+            _convert.update { it.copy(stage = ConvertStage.DETECTING, progress = start + (1f - start) * p) }
         }
     }
 
@@ -1473,7 +2014,7 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun downloadWithHeaders(url: String, headers: Map<String, String>, spool: File, dest: File): Boolean = try {
+    private suspend fun downloadWithHeaders(url: String, headers: Map<String, String>, spool: File, dest: File): Boolean = try {
         val parsed = url.toHttpUrlOrNull()
         val total = parsed?.queryParameter("clen")?.toLongOrNull()
         val rangeBytes = minOf(
@@ -1515,6 +2056,7 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
                     response.body.byteStream().use { ins ->
                         val buf = ByteArray(1 shl 16)
                         while (true) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
                             val n = ins.read(buf)
                             if (n <= 0) break
                             outs.write(buf, 0, n)
@@ -1539,6 +2081,9 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
             Log.w(TAG, "download done: bytes=${dest.length()} ok=$ok")
             ok
         }
+    } catch (e: CancellationException) {
+        spool.delete()
+        throw e
     } catch (e: Exception) {
         Log.w(TAG, "download threw: ${e.javaClass.simpleName}: ${e.message}")
         spool.delete()
@@ -1603,13 +2148,21 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
             playQueue(queue.ifEmpty { listOf(item) }, index)
             return
         }
+        pausedByUser = p.isPlaying
+        pausedByRouteLoss = false
+        if (!p.isPlaying && routeStale()) {
+            replayForEngine(play = true)
+            return
+        }
         if (p.isPlaying) {
             p.pause()
-            com.sound.to.haptics.haptics.HapticLegSync.pauseIfPlaying(hapticOnlyPlayer)
+            mixRun?.pause()
+            motor.resync()
             _connection.update { it.copy(isPlaying = false) }
         } else {
             p.start()
-            hapticOnlyPlayer?.let { if (!it.isPlaying) runCatching { it.start() } }
+            mixRun?.resume()
+            motor.resync()
             startProgressTracker()
             _connection.update { it.copy(isPlaying = true, error = null) }
         }
@@ -1717,15 +2270,85 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         val queue = _browse.value.queue
         if (activeVideoId == null || queue.isEmpty()) { playItems(listOf(item), 0); return }
         val at = (activeIndex + 1).coerceIn(0, queue.size)
-        _browse.update { it.copy(queue = queue.toMutableList().apply { add(at, item) }) }
+        _browse.update { it.copy(queue = queue.toMutableList().apply { add(at, item.copy(userQueued = true)) }) }
         toast("Playing next")
     }
 
     fun addToQueue(item: BitChordSongItem) {
         val queue = _browse.value.queue
         if (activeVideoId == null || queue.isEmpty()) { playItems(listOf(item), 0); return }
-        _browse.update { it.copy(queue = queue + item) }
+        _browse.update { it.copy(queue = queue.toMutableList().apply { add(userQueueEnd(queue), item.copy(userQueued = true)) }) }
         toast("Added to queue")
+    }
+
+    private fun userQueueEnd(queue: List<BitChordSongItem>): Int {
+        var at = (activeIndex + 1).coerceIn(0, queue.size)
+        while (at < queue.size && queue[at].userQueued) at++
+        return at
+    }
+
+    fun currentQueueIndex(): Int = activeIndex
+
+    fun clearUserQueue() {
+        _browse.update { b -> b.copy(queue = b.queue.filterIndexed { i, it -> i <= activeIndex || !it.userQueued }) }
+    }
+
+    fun queueToUser(index: Int, next: Boolean): Boolean {
+        val b = _browse.value
+        val queue = b.queue.toMutableList()
+        if (activeVideoId == null || queue.isEmpty() || index == activeIndex || index < 0) return false
+        val item = when {
+            index < activeIndex -> queue[index]
+            index < queue.size -> queue.removeAt(index)
+            index - queue.size in b.autoplayTracks.indices -> b.autoplayTracks[index - queue.size]
+            else -> return false
+        }
+        val fromAutoplay = index >= b.queue.size
+        val at = if (next) (activeIndex + 1).coerceIn(0, queue.size) else userQueueEnd(queue)
+        queue.add(at, item.copy(userQueued = true))
+        _browse.update {
+            it.copy(
+                queue = queue,
+                autoplayTracks = if (fromAutoplay) it.autoplayTracks.toMutableList().apply { removeAt(index - b.queue.size) } else it.autoplayTracks,
+            )
+        }
+        return true
+    }
+
+    fun removeQueueItems(indices: List<Int>) {
+        val queueSize = _browse.value.queue.size
+        indices.distinct().sortedDescending().forEach { if (it < queueSize) removeFromQueue(it) else removeAutoplay(it - queueSize) }
+    }
+
+    fun queueSongs(indices: List<Int>): List<BitChordSongItem> {
+        val b = _browse.value
+        val all = b.queue + b.autoplayTracks
+        return indices.mapNotNull { all.getOrNull(it) }
+    }
+
+    fun startRadio(item: BitChordSongItem) {
+        if (item.videoId.isBlank()) return
+        viewModelScope.launch {
+            val radio = withContext(Dispatchers.IO) { YtMusicRepository.radio(item.videoId) }.getOrNull().orEmpty()
+                .map { it.toItem() }
+                .filter { it.videoId.isNotBlank() && it.videoId != item.videoId }
+                .distinctBy { it.videoId }
+            if (radio.isEmpty()) { toast("Couldn't start radio"); return@launch }
+            activeVideoId = null
+            playItems(listOf(item.copy(userQueued = false)) + radio, 0, from = "${item.title} Radio")
+        }
+    }
+
+    fun downloadSong(item: BitChordSongItem) = downloadAll(item.videoId, item.title, listOf(item))
+
+    fun copyTrackLog(item: BitChordSongItem) {
+        viewModelScope.launch {
+            val song = trackLinks(item.videoId) ?: com.sound.to.haptics.bitchord.data.model.Song(item.videoId, item.title, item.artist, item.thumbnailUrl)
+            val log = com.sound.to.haptics.bitchord.data.TrackLog.forTrack(song, null)
+            val clipboard = appContext.getSystemService(android.content.ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("BitChord log", log))
+            toast("Log copied")
+        }
     }
 
     fun removeFromQueue(index: Int) {
@@ -1890,7 +2513,7 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         formatPrefs.edit().putString(videoId, if (kbps > 0) "$codec · $kbps kbps" else codec).apply()
     }
 
-    fun formatLabel(videoId: String): String? = formatPrefs.getString(videoId, null)?.takeIf { cache.exists(videoId) }
+    fun formatLabel(videoId: String): String? = formatPrefs.getString(videoId, null)?.takeIf { cache.exists(videoId) }?.let(::readableFormat)
 
     fun togglePin(id: String) {
         val next = if (id in _pinned.value) _pinned.value - id else _pinned.value + id
@@ -1904,7 +2527,7 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         val queue = _browse.value.queue
         if (activeVideoId == null || queue.isEmpty()) { playItems(items, 0); return }
         val at = (activeIndex + 1).coerceIn(0, queue.size)
-        _browse.update { it.copy(queue = queue.toMutableList().apply { addAll(at, items) }) }
+        _browse.update { it.copy(queue = queue.toMutableList().apply { addAll(at, items.map { s -> s.copy(userQueued = true) }) }) }
         toast("Playing next")
     }
 
@@ -1912,7 +2535,7 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         if (items.isEmpty()) return
         val queue = _browse.value.queue
         if (activeVideoId == null || queue.isEmpty()) { playItems(items, 0); return }
-        _browse.update { it.copy(queue = queue + items) }
+        _browse.update { it.copy(queue = queue.toMutableList().apply { addAll(userQueueEnd(queue), items.map { s -> s.copy(userQueued = true) }) }) }
         toast("Added to queue")
     }
 
@@ -1930,10 +2553,11 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
     fun downloadAll(id: String, name: String, items: List<BitChordSongItem>) {
         if (playlistDownloadJob?.isActive == true) { toast("A playlist is already downloading"); return }
         val pending = items.filter { it.videoId.isNotBlank() && !cache.exists(it.videoId) }.distinctBy { it.videoId }
+        if (id != LIKED_COLLECTION_ID) syncedPlaylists.edit().putString(id, name).apply()
         if (pending.isEmpty()) { toast("Everything here is already downloaded"); return }
         if (AppSettings.state.value.wifiOnlyDownloads && onMeteredNetwork()) { toast("Downloads are set to Wi-Fi only"); return }
         val app = getApplication<Application>()
-        toast("Downloading ${pending.size} songs")
+        toast(if (pending.size == 1) "Downloading 1 song" else "Downloading ${pending.size} songs")
         _downloadingPlaylist.value = id
         PlaylistDownloadService.onCancel = ::cancelDownloadAll
         playlistDownloadJob = viewModelScope.launch {
@@ -1944,7 +2568,7 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
                     PlaylistDownloadService.progress(app, "Downloading $name", step, index, pending.size)
                     try {
                         innerTubeReady.join()
-                        val downloaded = downloadAndEncode(app, song, forDownload = true) {
+                        val downloaded = downloadAndEncode(app, song, forDownload = true, patient = true) {
                             PlaylistDownloadService.progress(app, "Converting to haptics · $name", step, index, pending.size)
                         }
                         cleanupQuietly(downloaded, File(app.cacheDir, "${downloaded.name}.tmp"))
@@ -1972,6 +2596,60 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         toast(if (saved.size == 1) "Removed 1 song from this phone" else "Removed ${saved.size} songs from this phone")
     }
 
+    private val _videoCuts = MutableStateFlow<Set<String>>(emptySet())
+    val videoCuts: StateFlow<Set<String>> = _videoCuts.asStateFlow()
+    private val _versionMissing = MutableStateFlow<Set<String>>(emptySet())
+    val versionMissing: StateFlow<Set<String>> = _versionMissing.asStateFlow()
+    private val audioOriginals = HashMap<String, BitChordSongItem>()
+    private var versionJob: Job? = null
+
+    fun isVideoTrack(videoId: String): Boolean = videoId in _videoCuts.value || videoId in knownVideoIds
+
+    fun toggleVideoVersion() {
+        val item = currentItem ?: return
+        if (versionJob?.isActive == true || convertJob?.isActive == true) return
+        val toAudio = isVideoTrack(item.videoId)
+        toast(if (toAudio) "Finding the audio version…" else "Finding the video version…")
+        versionJob = viewModelScope.launch {
+            val target = audioOriginals[item.videoId]?.takeIf { toAudio } ?: withContext(Dispatchers.IO) {
+                innerTubeReady.join()
+                val seconds = item.durationMs / 1000
+                val song = Song(
+                    videoId = item.videoId,
+                    title = item.title,
+                    artist = item.artist,
+                    thumbnailUrl = item.thumbnailUrl,
+                    durationText = if (seconds > 0) "%d:%02d".format(java.util.Locale.ROOT, seconds / 60, seconds % 60) else null,
+                    isVideo = toAudio,
+                )
+                runCatching { if (toAudio) YtMusicRepository.resolveAudio(song) else YtMusicRepository.resolveVideo(song) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()?.takeIf { it.videoId != item.videoId }?.toItem()
+            }
+            val index = activeIndex
+            val queue = _browse.value.queue
+            if (currentItem?.videoId != item.videoId || queue.getOrNull(index)?.videoId != item.videoId) return@launch
+            if (target == null) {
+                _versionMissing.update { it + item.videoId }
+                toast(if (toAudio) "No audio version found for this song" else "No video version found for this song")
+                return@launch
+            }
+            if (!toAudio) {
+                audioOriginals[target.videoId] = item
+                _videoCuts.update { it + target.videoId }
+                sourceChecked.edit().putString(target.videoId, LOOKUP_NEVER).apply()
+            }
+            val position = runCatching { mediaPlayer?.currentPosition?.toLong() }.getOrNull() ?: 0L
+            val mapped = YtMusicRepository.versionTimeMap(item.videoId, target.videoId)?.map(position) ?: position
+            val swapped = queue.toMutableList().apply { set(index, target.copy(userQueued = item.userQueued)) }
+            _browse.update { it.copy(queue = swapped) }
+            pendingStart = target.videoId to if (target.durationMs > 0 && mapped > target.durationMs - 2_000) 0L else mapped
+            if (isReady(target.videoId)) startPlayback(swapped, index) else beginConvertThenPlay(swapped[index], swapped, index)
+        }
+    }
+
+    fun trackLevels(): com.sound.to.haptics.bitchord.data.TrackLevels? = currentLevels
+
     private fun toast(text: String) {
         android.widget.Toast.makeText(appContext, text, android.widget.Toast.LENGTH_SHORT).show()
     }
@@ -1989,6 +2667,7 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
     private var seekGeneration = 0L
 
     fun seekTo(positionMs: Long) {
+        if (mixJob != null) cancelMix()
         val duration = mediaPlayer?.duration?.takeIf { it > 0 }?.toLong()
             ?: _connection.value.durationMs.takeIf { it > 0 }
         val clamped = if (duration != null) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
@@ -2005,22 +2684,14 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
                     audio.setOnSeekCompleteListener(null)
                     return@setOnSeekCompleteListener
                 }
-                val actual = audio.currentPosition
-                try {
-                    hapticOnlyPlayer?.let { leg -> viewModelScope.launch { com.sound.to.haptics.haptics.HapticLegSync.startAligned(audio, leg) } }
-                } catch (e: Exception) {
-                    Log.w(TAG, "seekTo haptic leg failed", e)
-                }
+                karaoke.resync(runCatching { audio.currentPosition.toLong() }.getOrDefault(clamped))
+                motor.resync()
                 audio.setOnSeekCompleteListener(null)
             }
             player.seekTo(clamped.toInt())
+            karaoke.resync(clamped)
         } catch (e: Exception) {
             Log.w(TAG, "seekTo audio failed", e)
-            try {
-                hapticOnlyPlayer?.let { leg -> viewModelScope.launch { com.sound.to.haptics.haptics.HapticLegSync.startAligned(player, leg) } }
-            } catch (e2: Exception) {
-                Log.w(TAG, "seekTo haptic leg failed", e2)
-            }
         }
         _connection.update { it.copy(positionMs = clamped) }
     }
@@ -2123,7 +2794,7 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private val levelsPrefs = appContext.getSharedPreferences("bitchord_levels", Context.MODE_PRIVATE)
+    private val levelsPrefs = appContext.getSharedPreferences("bitchord_levels_2", Context.MODE_PRIVATE)
     private var currentLevels: com.sound.to.haptics.bitchord.data.TrackLevels? = null
     private var splitActive = false
     private var loudnessScale = 1f
@@ -2166,8 +2837,11 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun setPlayerVolume(player: MediaPlayer, fade: Float) {
-        val level = loudnessScale * fade
-        runCatching { player.setVolume(level, level) }
+        volumeTo(player, loudnessScale * fade)
+    }
+
+    private fun volumeTo(player: MediaPlayer, level: Float) {
+        if (!karaoke.setVolume(player, level)) runCatching { player.setVolume(level, level) }
     }
 
     private fun shapePlayback(player: MediaPlayer) {
@@ -2180,6 +2854,11 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
                 return
             }
         }
+        if (settings.automix) {
+            maybeStartMix(player, position, duration)
+            return
+        }
+        com.sound.to.haptics.haptics.automix.MixOverview.clear()
         val fadeMs = settings.crossfadeSeconds * 1_000L
         if (fadeMs > 0 && duration > fadeMs * 2) {
             val fade = minOf(1f, position.toFloat() / fadeMs, (duration - position).toFloat() / fadeMs).coerceIn(0f, 1f)
@@ -2223,14 +2902,14 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
                     }
                 } catch (_: Exception) {
                 }
-                delay(if (AppSettings.state.value.crossfadeSeconds > 0) 100 else 400)
+                delay(if (AppSettings.state.value.crossfadeSeconds > 0 || AppSettings.state.value.automix) 100 else 400)
             }
         }
     }
 
     private fun onPlaybackCompleted() {
         scrobbledKey = null
-        com.sound.to.haptics.haptics.HapticLegSync.pauseIfPlaying(hapticOnlyPlayer)
+        motor.resync()
         if (com.sound.to.haptics.bitchord.playback.SleepTimer.afterTrack.value) {
             com.sound.to.haptics.bitchord.playback.SleepTimer.cancel()
             _connection.update { it.copy(isPlaying = false, positionMs = 0L) }
@@ -2279,6 +2958,20 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun toggleDislike(videoId: String) {
+        if (videoId.isBlank()) return
+        val disliked = likedOverrides.value[videoId] == com.sound.to.haptics.bitchord.data.model.LikeStatus.DISLIKE
+        val next = if (disliked) com.sound.to.haptics.bitchord.data.model.LikeStatus.INDIFFERENT else com.sound.to.haptics.bitchord.data.model.LikeStatus.DISLIKE
+        com.sound.to.haptics.bitchord.data.LikeState.set(videoId, next)
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { com.sound.to.haptics.bitchord.data.innertube.Innertube.rate(videoId, next) }
+            } catch (e: Exception) {
+                Log.w(TAG, "dislike sync failed for $videoId, kept locally", e)
+            }
+        }
+    }
+
     fun updateSensitivity(v: Float) {
         AppSettings.setHapticStrength(v)
         _haptics.update { it.copy(sensitivity = v.coerceIn(0f, 1f)) }
@@ -2297,13 +2990,6 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         _browse.update { it.copy(activeVideoId = null) }
     }
 
-    private fun isBluetoothOutputConnected(): Boolean {
-        val ctx = getApplication<Application>()
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M) return false
-        val audioManager = ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
-        return com.sound.to.haptics.BluetoothRoute.mediaDevice(audioManager) != null
-    }
-
     fun stopAll() {
         releasePlayers()
         _haptics.update { it.copy(mode = HapticMode.IDLE, lastError = null) }
@@ -2312,11 +2998,12 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
 
     fun refreshOutputs() {
         val bt = connectedBluetoothDevice()
+        AppSettings.useHapticOffsetOf(bt?.productName?.toString())
         _haptics.update { it.copy(bluetoothName = bt?.productName?.toString()?.takeIf { n -> n.isNotBlank() } ?: bt?.let { "Bluetooth" }) }
     }
 
-    fun setOutputToPhone(phone: Boolean) {
-        if (_haptics.value.phoneOutputForced == phone) return
+    fun setOutputToPhone(phone: Boolean, force: Boolean = false) {
+        if (_haptics.value.phoneOutputForced == phone && !force) return
         _haptics.update { it.copy(phoneOutputForced = phone) }
         val p = mediaPlayer ?: return
         val wasPlaying = p.isPlaying
@@ -2324,8 +3011,8 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
         val queue = _browse.value.queue
         val index = queue.indexOfFirst { it.videoId == activeVideoId }
         if (index < 0) return
+        pendingStart = activeVideoId?.let { it to position.toLong() }
         startPlayback(queue, index)
-        if (position > 0) seekTo(position.toLong())
         if (!wasPlaying) togglePlayPause()
     }
 
@@ -2345,18 +3032,22 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
     private val hapticGuardJob = viewModelScope.launch { com.sound.to.haptics.haptics.HapticGuard.rekicks.collect { rekickHaptics() } }
 
     private fun rekickHaptics() {
-        if (_haptics.value.transientPlaying) return
-        val carrier = hapticOnlyPlayer ?: mediaPlayer ?: return
+        if (motor.active) return motor.renew()
+        if (timelineDriven || splitActive) return
+        val carrier = mediaPlayer ?: return
         if (!runCatching { carrier.isPlaying }.getOrDefault(false)) return
         runCatching {
             carrier.pause()
             carrier.start()
         }
+        karaoke.disturbed()
     }
 
     override fun onCleared() {
         super.onCleared()
+        com.sound.to.haptics.ui.lockscreen.LockScreenController.detach(appContext, this)
         PlaylistDownloadService.onCancel = null
+        stopOutputWatch()
         hapticGuardJob.cancel()
         stopAll()
     }
@@ -2364,5 +3055,6 @@ class BitChordViewModel(application: Application) : AndroidViewModel(application
     companion object {
         private const val LIKED_COLLECTION_ID = "liked"
         private const val RECENTS_LIMIT = 20
+        private const val PLAYLIST_SYNC_MS = 12L * 60 * 60 * 1000
     }
 }

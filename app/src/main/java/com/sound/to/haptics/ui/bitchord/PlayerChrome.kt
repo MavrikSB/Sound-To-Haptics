@@ -3,6 +3,7 @@ package com.sound.to.haptics.ui.bitchord
 import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.BlendMode
@@ -25,8 +26,10 @@ val VibrantChromeInk = Color(0xFF999999).copy(alpha = 1f - CHROME_ALPHA_DROP)
 val BrightChromeInk = Color(0xFFAAAAAA)
 val SliderChromeInk = Color(0xFFB0B0B0)
 
+val LocalPlainChrome = staticCompositionLocalOf { false }
+
 @Composable
-fun playerChrome(): Boolean = AppSettings.state.collectAsState().value.playerTheme == PlayerTheme.ARTWORK
+fun playerChrome(): Boolean = !LocalPlainChrome.current && AppSettings.state.collectAsState().value.playerTheme == PlayerTheme.ARTWORK
 
 fun Modifier.additiveChrome(enabled: Boolean): Modifier =
     if (!enabled) {

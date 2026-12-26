@@ -169,6 +169,8 @@ fun CircleGlyph(
     onClick: () -> Unit,
     active: Boolean = false,
     modifier: Modifier = Modifier,
+    showDisc: Boolean = true,
+    iconSize: androidx.compose.ui.unit.Dp = 19.dp,
 ) {
     val tap = rememberTap()
     val discAlpha by animateFloatAsState(if (active) 0.34f else CIRCLE_DISC_ALPHA, label = "glyphDisc")
@@ -180,10 +182,12 @@ fun CircleGlyph(
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { tap(); onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.matchParentSize().vibrantChrome(chrome).background(discFill(chrome, com.sound.to.haptics.ui.glassVeilAlpha(discAlpha))))
-        Box(Modifier.matchParentSize().discRim(CircleShape))
+        if (showDisc) {
+            Box(Modifier.matchParentSize().vibrantChrome(chrome).background(discFill(chrome, com.sound.to.haptics.ui.glassVeilAlpha(discAlpha))))
+            Box(Modifier.matchParentSize().discRim(CircleShape))
+        }
         Crossfade(icon, animationSpec = tween(180), label = "glyph") { glyph ->
-            Icon(glyph, contentDescription = contentDescription, tint = Color.White, modifier = Modifier.size(19.dp))
+            Icon(glyph, contentDescription = contentDescription, tint = Color.White, modifier = Modifier.size(iconSize))
         }
     }
 }
@@ -197,6 +201,10 @@ internal fun Scrubber(
     centerLabel: @Composable () -> Unit,
     loading: Boolean = false,
 ) {
+    val blend by com.sound.to.haptics.haptics.AutoMix.state.collectAsState()
+    val reduceMotion = AppSettings.state.collectAsState().value.reduceMotion
+    val mixPulse = rememberMixPulse(blend?.beatMs, blend?.playing == true, enabled = !reduceMotion)
+    val transitionWindow by com.sound.to.haptics.haptics.automix.MixOverview.window.collectAsState()
     val chrome = playerChrome()
     var scrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
@@ -208,6 +216,9 @@ internal fun Scrubber(
             enabled = enabled,
             vibrant = chrome,
             loading = loading,
+            mixPulse = mixPulse,
+            transitionWindow = transitionWindow.takeIf { blend == null },
+            markerColor = if (chrome) SliderChromeInk.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.5f),
             activeColor = if (chrome) SliderChromeInk else Color.White.copy(alpha = 0.92f),
             inactiveColor = if (chrome) SliderChromeInk.copy(alpha = SLIDER_TRACK_ALPHA) else Color.White.copy(alpha = 0.26f),
             onValueChange = { scrubbing = true; scrubFraction = it },
@@ -221,7 +232,22 @@ internal fun Scrubber(
             val shownMs = (shown * durationMs).toLong()
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(com.sound.to.haptics.ui.formatBitChordTime(shownMs), style = timeStyle, color = ink(0.55f))
-                Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) { centerLabel() }
+                Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.graphicsLayer { alpha = 1f - mixPulse.cover }) { centerLabel() }
+                    if (blend != null || mixPulse.cover > 0f) {
+                        Text(
+                            "Mixing",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = ink(0.85f),
+                            maxLines = 1,
+                            modifier = Modifier
+                                .graphicsLayer { alpha = mixPulse.cover * mixPulse.alpha(1f, restShare = 0.5f) }
+                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = blend != null) {
+                                    com.sound.to.haptics.haptics.automix.MixOverview.open.value = true
+                                },
+                        )
+                    }
+                }
                 Text(if (AppSettings.state.collectAsState().value.showTotalDuration) com.sound.to.haptics.ui.formatBitChordTime(durationMs) else "-" + com.sound.to.haptics.ui.formatBitChordTime((durationMs - shownMs).coerceAtLeast(0)), style = timeStyle, color = ink(0.55f))
             }
         }

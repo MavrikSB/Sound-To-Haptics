@@ -3,28 +3,16 @@ package com.sound.to.haptics.ui
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,31 +28,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.sound.to.haptics.haptics.timeline.HapticTimeline
-import com.sound.to.haptics.haptics.timeline.PcLink
-import com.sound.to.haptics.haptics.timeline.PcPrompt
 import com.sound.to.haptics.haptics.timeline.PlayerClock
 import com.sound.to.haptics.haptics.timeline.TimelinePlayer
 import com.sound.to.haptics.settings.AppSettings
-import com.sound.to.haptics.ui.apple.AlertAction
-import com.sound.to.haptics.ui.apple.AlertHeader
-import com.sound.to.haptics.ui.apple.AlertRule
-import com.sound.to.haptics.ui.apple.AlertShell
-import com.sound.to.haptics.ui.apple.AppleDivider
 import com.sound.to.haptics.ui.apple.ApplePillButton
-import com.sound.to.haptics.ui.apple.AppleRow
 import com.sound.to.haptics.ui.apple.AppleSheet
 import com.sound.to.haptics.ui.apple.AppleSlider
-import com.sound.to.haptics.ui.apple.AppleSpinner
 import com.sound.to.haptics.ui.theme.GlassAccentRed
 import java.io.File
 import java.nio.ByteBuffer
@@ -74,132 +45,6 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.launch
 
-@Composable
-fun PcPromptHost() {
-    val state by PcPrompt.state.collectAsState()
-    PcConnectSheet(
-        visible = state == PcPrompt.State.CONNECT,
-        onDismiss = PcPrompt::dismiss,
-        onConnected = PcPrompt::connected,
-    )
-    if (state == PcPrompt.State.MISSING) {
-        AlertShell(onDismiss = PcPrompt::dismiss) { close ->
-            AlertHeader(
-                "No PC Connected",
-                "PC Transient detection needs the Sound To Haptics PC app running on a computer on the same Wi-Fi.",
-            )
-            AlertRule()
-            AlertAction("Connect to a PC", emphasised = true, onClick = { close(PcPrompt::connect) })
-            AlertRule()
-            AlertAction("Use On-device Detection", emphasised = false, onClick = { close(PcPrompt::useOnDevice) })
-            AlertRule()
-            AlertAction("Use Continuous", emphasised = false, onClick = { close(PcPrompt::useContinuous) })
-            AlertRule()
-            AlertAction("Cancel", emphasised = false, onClick = { close(PcPrompt::dismiss) })
-        }
-    }
-}
-
-@Composable
-fun PcConnectSheet(visible: Boolean, onDismiss: () -> Unit, onConnected: () -> Unit) {
-    if (!visible) return
-    val scope = rememberCoroutineScope()
-    var found by remember { mutableStateOf<List<PcLink.Pc>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
-    var host by remember { mutableStateOf(AppSettings.state.value.pcHost) }
-    var code by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf<String?>(null) }
-    suspend fun search() {
-        searching = true
-        found = runCatching { PcLink.discover() }.getOrDefault(emptyList())
-        if (host.isBlank()) found.firstOrNull()?.let { host = it.host }
-        searching = false
-    }
-    LaunchedEffect(Unit) { search() }
-    AlertShell(onDismiss = onDismiss) { close ->
-        val ink = MaterialTheme.colorScheme.onSurface
-        AlertHeader("Connect to Your PC", "Open Sound To Haptics PC on a computer on the same Wi-Fi, then enter the 6-digit code it shows.")
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (searching) "Looking for PCs…" else if (found.isEmpty()) "No PCs found yet" else "Found on this network",
-                    fontSize = 13.sp,
-                    color = ink.copy(alpha = 0.6f),
-                    modifier = Modifier.weight(1f),
-                )
-                if (searching) {
-                    AppleSpinner(ink.copy(alpha = 0.6f), Modifier.size(14.dp))
-                } else {
-                    Text("Search Again", fontSize = 13.sp, color = GlassAccentRed, modifier = Modifier.clickable { scope.launch { search() } }.padding(4.dp))
-                }
-            }
-            found.forEach { pc ->
-                Row(Modifier.fillMaxWidth().clickable { host = pc.host }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(pc.name, fontSize = 15.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(pc.host, fontSize = 13.sp, color = ink.copy(alpha = 0.6f))
-                    }
-                    if (host == pc.host) Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = GlassAccentRed, modifier = Modifier.size(18.dp))
-                }
-            }
-            UnderlineField("PC address", host, { host = it.trim() }, "192.168.1.20", KeyboardType.Uri, ImeAction.Next)
-            UnderlineField("Pairing code", code, { v -> code = v.filter(Char::isDigit).take(6) }, "6-digit code", KeyboardType.NumberPassword, ImeAction.Done)
-            status?.let { Text(it, fontSize = 13.sp, lineHeight = 17.sp, color = Color(0xFFFF3B30), modifier = Modifier.padding(top = 10.dp)) }
-        }
-        AlertRule()
-        Row(Modifier.height(44.dp)) {
-            Box(Modifier.weight(1f)) { AlertAction("Cancel", emphasised = false, onClick = { close(onDismiss) }) }
-            Box(Modifier.width(0.5.dp).fillMaxHeight().background(ink.copy(alpha = 0.14f)))
-            Box(Modifier.weight(1f)) {
-                AlertAction(
-                    if (busy) "Connecting…" else "Connect",
-                    emphasised = true,
-                    enabled = !busy && host.isNotBlank() && code.length == 6,
-                    onClick = {
-                        busy = true
-                        status = null
-                        scope.launch {
-                            val port = found.firstOrNull { it.host == host }?.port ?: PcLink.PORT
-                            val result = runCatching { PcLink.pair(host, port, code) }
-                            busy = false
-                            result.onSuccess { close(onConnected) }.onFailure { e ->
-                                status = when (e) {
-                                    is PcLink.Unavailable -> "Couldn't reach a PC at $host. Check it's on the same Wi-Fi and the PC app is open."
-                                    else -> e.message ?: "Pairing failed."
-                                }
-                            }
-                        }
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun UnderlineField(label: String, value: String, onValueChange: (String) -> Unit, placeholder: String, keyboard: KeyboardType, ime: ImeAction) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val ink = MaterialTheme.colorScheme.onSurface
-    Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
-        Text(label, fontSize = 13.sp, color = ink.copy(alpha = 0.6f))
-        Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
-            if (value.isEmpty()) Text(placeholder, fontSize = 17.sp, color = ink.copy(alpha = 0.3f))
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = TextStyle(fontSize = 17.sp, color = ink),
-                cursorBrush = SolidColor(GlassAccentRed),
-                keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ime),
-                interactionSource = interaction,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        Box(Modifier.fillMaxWidth().height(if (focused) 1.dp else 0.5.dp).background(if (focused) GlassAccentRed else ink.copy(alpha = 0.3f)))
-    }
-}
 
 private const val BEAT_MS = 500
 private const val FIRST_BEAT_MS = 250
@@ -229,12 +74,7 @@ private fun clickTrack(dir: File): File {
     return file
 }
 
-private val syncBeats = HapticTimeline(
-    durationMs = LOOP_MS,
-    source = HapticTimeline.SOURCE_DEVICE,
-    events = (FIRST_BEAT_MS until LOOP_MS step BEAT_MS).map { HapticTimeline.Event(it, HapticTimeline.Kind.KICK, 1f, 1f) },
-    textures = emptyList(),
-)
+private val syncBeats = (FIRST_BEAT_MS until LOOP_MS step BEAT_MS).toList()
 
 @Composable
 fun SyncCalibrationSheet(visible: Boolean, onDismiss: () -> Unit) {
@@ -255,14 +95,10 @@ fun SyncCalibrationSheet(visible: Boolean, onDismiss: () -> Unit) {
                         start()
                     }
                 }.getOrNull()
-                clock = player?.let(::PlayerClock)?.also {
-                    TimelinePlayer.exclusive(engine)
-                    engine.start(syncBeats, it)
-                }
+                clock = player?.let(::PlayerClock)?.also { engine.start(syncBeats, it) }
                 onDispose {
                     clock = null
                     engine.stop()
-                    TimelinePlayer.exclusive(null)
                     runCatching { player?.release() }
                 }
             }
@@ -306,7 +142,7 @@ fun SyncCalibrationSheet(visible: Boolean, onDismiss: () -> Unit) {
             AppleSlider(
                 value = ms.toFloat(),
                 onValueChange = { AppSettings.setHapticOffsetMs((it / 5f).roundToInt() * 5) },
-                valueRange = -100f..100f,
+                valueRange = -AppSettings.MAX_HAPTIC_OFFSET_MS.toFloat()..AppSettings.MAX_HAPTIC_OFFSET_MS.toFloat(),
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(Modifier.fillMaxWidth()) {
@@ -328,59 +164,48 @@ fun hapticOffsetLabel(ms: Int): String = when {
     else -> "$ms ms"
 }
 
-@Composable
-fun TransientSettingsGroups(settings: com.sound.to.haptics.settings.AppSettingsState) {
-    var pcSheet by remember { mutableStateOf(false) }
-    var syncSheet by remember { mutableStateOf(false) }
-    val pc = settings.transientSource == com.sound.to.haptics.settings.TransientSource.PC
-    com.sound.to.haptics.ui.apple.AppleGroup(
-        header = "Transient Detection",
-        footer = if (pc) "Songs are sent to your PC, split into stems by AI, and the haptic timeline comes back to this phone." else "Songs are analysed on this phone while they convert.",
-    ) {
-        com.sound.to.haptics.settings.TransientSource.entries.forEachIndexed { i, source ->
-            if (i > 0) AppleDivider(inset = 16.dp)
-            com.sound.to.haptics.ui.apple.AppleCheckRow(
-                source.label,
-                settings.transientSource == source,
-                onClick = { AppSettings.setTransientSource(source) },
-                subtitle = source.description,
-            )
-        }
-        if (pc) {
-            AppleDivider(inset = 16.dp)
-            AppleRow(
-                "PC",
-                icon = Icons.Rounded.Computer,
-                value = settings.pcName.takeIf { settings.pcToken.isNotBlank() } ?: "Not connected",
-                onClick = { pcSheet = true },
-            )
-        }
-    }
-    com.sound.to.haptics.ui.apple.AppleGroup(header = "Sync", footer = "Line up the vibration with what you hear, especially on Bluetooth.") {
-        AppleRow(
-            "Sync Calibration",
-            icon = Icons.Rounded.Timer,
-            value = hapticOffsetLabel(settings.hapticOffsetMs),
-            onClick = { syncSheet = true },
-        )
-    }
-    HapticsModeGroup()
-    PcConnectSheet(pcSheet, onDismiss = { pcSheet = false }, onConnected = { pcSheet = false })
-    SyncCalibrationSheet(syncSheet, onDismiss = { syncSheet = false })
-}
+class MotorTuneRow(val value: String, val subtitle: String, val running: Boolean, val failed: Boolean, val start: () -> Unit)
 
 @Composable
-fun HapticsModeGroup() {
+fun rememberMotorTune(): MotorTuneRow {
+    val context = LocalContext.current.applicationContext
     val settings by AppSettings.state.collectAsState()
-    com.sound.to.haptics.ui.apple.AppleGroup(header = "Haptics", footer = "Choose what you feel while a song plays.") {
-        com.sound.to.haptics.settings.HapticsMode.entries.forEachIndexed { i, mode ->
-            if (i > 0) AppleDivider(inset = 16.dp)
-            com.sound.to.haptics.ui.apple.AppleCheckRow(
-                mode.label,
-                settings.hapticsMode == mode,
-                onClick = { AppSettings.setHapticsMode(mode) },
-                subtitle = mode.description,
-            )
+    val scope = rememberCoroutineScope()
+    var running by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    return MotorTuneRow(
+        value = when {
+            running -> "Measuring"
+            settings.motorHz > 0f -> "${settings.motorHz.roundToInt()} Hz"
+            else -> "Not tuned"
+        },
+        subtitle = note ?: "Lay the phone on a bed or cushion. It hums for 10 seconds and learns its own motor, so kicks and snares feel less alike.",
+        running = running,
+        failed = failed,
+    ) {
+        if (running) return@MotorTuneRow
+        if (com.sound.to.haptics.settings.PlaybackActivity.isPlaying.value) {
+            note = "Pause your music first, then tap again."
+            return@MotorTuneRow
+        }
+        running = true
+        note = null
+        scope.launch {
+            val motor = try {
+                com.sound.to.haptics.haptics.timeline.MotorTune.measure(context)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            running = false
+            failed = motor == null
+            if (motor == null) note = "That didn't work. Lay the phone on something soft, keep it still and try again."
+            else {
+                AppSettings.setMotor(motor.hz, motor.q)
+                note = "Done. Songs pick this up the next time you play them."
+            }
         }
     }
 }

@@ -17,8 +17,8 @@ android {
         applicationId = "com.sound.to.haptics"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "4.4"
+        versionCode = 9
+        versionName = "4.5"
 
         ndk {
             abiFilters += listOf(
@@ -36,10 +36,6 @@ android {
     flavorDimensions += "musicIntegration"
 
     productFlavors {
-        create("offlineOnly") {
-            dimension = "musicIntegration"
-        }
-
         create("withBitChord") {
             dimension = "musicIntegration"
         }

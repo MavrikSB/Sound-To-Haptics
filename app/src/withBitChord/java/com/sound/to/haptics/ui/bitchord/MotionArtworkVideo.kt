@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,12 +38,28 @@ private const val FRAME_WIDTH_PX = 48
 private const val FRAME_EVERY_MS = 120L
 
 @Composable
+internal fun rememberMotionArtwork(item: com.sound.to.haptics.bitchord.BitChordSongItem?): MotionArtwork? {
+    val context = LocalContext.current
+    val prefs = com.sound.to.haptics.settings.AppSettings.state.collectAsState().value
+    return produceState<MotionArtwork?>(null, item?.videoId, prefs.animatedCover, prefs.animatedCoverCellular) {
+        val metered = (context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager)?.isActiveNetworkMetered ?: false
+        if (item == null || !prefs.animatedCover || (metered && !prefs.animatedCoverCellular)) {
+            value = null
+            return@produceState
+        }
+        value = com.sound.to.haptics.bitchord.data.canvas.MotionArtworkRepository.cached(item.videoId)
+        value = com.sound.to.haptics.bitchord.data.canvas.MotionArtworkRepository.forSong(item.videoId, item.title, item.artist)
+    }.value
+}
+
+@Composable
 fun MotionArtworkVideo(
     video: MotionArtwork,
     paused: Boolean,
     onRendered: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onFrame: (androidx.compose.ui.graphics.ImageBitmap) -> Unit = {},
+    onAspect: (Float) -> Unit = {},
 ) {
     var texture by remember { mutableStateOf<TextureView?>(null) }
     val frameOut by rememberUpdatedState(onFrame)
@@ -98,6 +116,7 @@ fun MotionArtworkVideo(
     }
     LaunchedEffect(foreground, paused) { player.playWhenReady = foreground && !paused }
     LaunchedEffect(rendered) { report(rendered) }
+    LaunchedEffect(aspect) { onAspect(aspect) }
     LaunchedEffect(rendered, paused, foreground) {
         if (!rendered || paused || !foreground) return@LaunchedEffect
         while (true) {

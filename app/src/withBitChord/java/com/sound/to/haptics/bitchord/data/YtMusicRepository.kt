@@ -57,9 +57,9 @@ object YtMusicRepository {
 
     fun versionTimeMap(fromId: String, toId: String): VersionTimeMap? = versionTimeMaps[fromId to toId]
 
-    suspend fun home(): Result<HomeFeed> = call("home") {
-        val home = Innertube.browse("FEmusic_home")
-        HomeFeed(InnertubeParser.parseHome(home), InnertubeParser.continuationToken(home))
+    suspend fun home(chipParams: String? = null): Result<HomeFeed> = call(if (chipParams == null) "home" else "home:chip") {
+        val home = Innertube.browse("FEmusic_home", chipParams)
+        HomeFeed(InnertubeParser.parseHome(home), InnertubeParser.continuationToken(home), InnertubeParser.parseHomeChips(home))
     }
 
     suspend fun homeRecentlyPlayed(): Result<HomeShelf?> = call("home:recent") { recentlyPlayed() }

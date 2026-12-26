@@ -142,7 +142,12 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
     private suspend fun body(url: String): String = withContext(Dispatchers.IO) {
         var attempt = 0
         while (true) {
-            (quietUntilMs - System.currentTimeMillis()).takeIf { it > 0 }?.let { delay(it) }
+            while (true) {
+                val waitMs = quietUntilMs - System.currentTimeMillis()
+                if (waitMs <= 0) break
+                if (waitMs > MAX_CALL_WAIT_MS) throw AddonUnavailable("This addon is rate limiting BitChord")
+                delay(waitMs)
+            }
 
             val request = Request.Builder().url(url)
                 .header("Accept", "application/json")
@@ -160,11 +165,16 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
                     response.code == 404 -> throw AddonNotFound()
                     response.code >= 500 -> throw AddonUnavailable("HTTP ${response.code}")
                     response.code != 429 -> throw AddonException("HTTP ${response.code}")
-                    attempt >= MAX_RETRIES -> throw AddonUnavailable("This addon is rate limiting BitChord")
+                    attempt >= MAX_RETRIES -> {
+                        val next = System.currentTimeMillis() + retryAfterMs(response.header("Retry-After"), attempt)
+                        if (next > quietUntilMs) quietUntilMs = next
+                        throw AddonUnavailable("This addon is rate limiting BitChord")
+                    }
                     else -> retryAfterMs(response.header("Retry-After"), attempt)
                 }
             }
-            quietUntilMs = System.currentTimeMillis() + wait
+            val next = System.currentTimeMillis() + wait
+            if (next > quietUntilMs) quietUntilMs = next
             attempt++
         }
         @Suppress("UNREACHABLE_CODE")
@@ -172,8 +182,20 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
     }
 
     private fun retryAfterMs(header: String?, attempt: Int): Long {
-        val stated = header?.trim()?.toDoubleOrNull()?.times(1000)?.toLong()
-        return (stated ?: (BACKOFF_BASE_MS shl attempt)).coerceIn(BACKOFF_BASE_MS, BACKOFF_CAP_MS)
+        val trimmed = header?.trim()
+        val delta = trimmed?.toDoubleOrNull()?.times(1000)?.toLong()
+        val httpDate = if (delta == null && !trimmed.isNullOrEmpty()) {
+            runCatching {
+                java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US)
+                    .apply { timeZone = java.util.TimeZone.getTimeZone("GMT") }
+                    .parse(trimmed)?.time?.minus(System.currentTimeMillis())
+            }.getOrNull()
+        } else {
+            null
+        }
+        val stated = delta ?: httpDate
+        if (stated != null && stated >= 0) return stated.coerceAtMost(BACKOFF_CAP_MS)
+        return (BACKOFF_BASE_MS shl attempt).coerceIn(BACKOFF_BASE_MS, BACKOFF_CAP_MS)
     }
 
     fun clear() {
@@ -229,14 +251,15 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
         private const val MAX_RETRIES = 2
 
         private const val BACKOFF_BASE_MS = 500L
-        private const val BACKOFF_CAP_MS = 8_000L
+        private const val BACKOFF_CAP_MS = 60_000L
+        private const val MAX_CALL_WAIT_MS = 8_000L
 
         internal val USER_AGENT = "SoundToHaptics/v${BuildConfig.VERSION_NAME}"
 
         private const val PROBE_QUERY = "music"
 
         private val client: OkHttpClient by lazy {
-            Http.client.newBuilder()
+            Http.transportClient.newBuilder()
                 .readTimeout(60, TimeUnit.SECONDS)
                 .callTimeout(45, TimeUnit.SECONDS)
                 .build()

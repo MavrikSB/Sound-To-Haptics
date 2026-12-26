@@ -173,3 +173,19 @@ private val JOINER = Regex("""\s*,\s*|\s*，\s*|\s+&\s+|\s+＆\s+|\s*•\s*|\s*�
 val CreditJoiner = JOINER
 
 private const val JOINER_WORD_SIGHTINGS = 2
+
+fun Song.openableArtists(): List<ArtistRef> {
+    val out = LinkedHashMap<String, ArtistRef>()
+    val names = HashSet<String>()
+
+    fun add(name: String, browseId: String?) {
+        val id = browseId?.takeIf { it.isNotBlank() } ?: return
+        val key = normalizedArtistName(name).ifEmpty { id }
+        if (out.containsKey(id) || !names.add(key)) return
+        out[id] = ArtistRef(name = name, browseId = id)
+    }
+
+    artists.forEach { add(it.name, it.browseId) }
+    artistId?.let { add(artist, it) }
+    return out.values.toList()
+}

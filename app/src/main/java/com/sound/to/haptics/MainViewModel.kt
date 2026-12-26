@@ -28,6 +28,7 @@ import com.sound.to.haptics.haptics.HapticLayout
 import com.sound.to.haptics.haptics.HapticOggValidator
 import com.sound.to.haptics.haptics.HapticProcessing
 import com.sound.to.haptics.haptics.LayeredHapticAnalysis
+import com.sound.to.haptics.haptics.MotorTrack
 import com.sound.to.haptics.haptics.MultiLayerAudioAnalyzer
 import com.sound.to.haptics.haptics.OnsetEvent
 import com.sound.to.haptics.haptics.loadLayeredHapticAnalysis
@@ -45,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -55,7 +57,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
-enum class ConversionStage { IDLE, COPYING, ANALYZING, EXTRACTING, BUILDING, OPTIMIZING, DETECTING, SENDING_TO_PC, RECEIVING_FROM_PC, SUCCESS, ERROR }
+enum class ConversionStage { IDLE, COPYING, ANALYZING, EXTRACTING, BUILDING, OPTIMIZING, DETECTING, SUCCESS, ERROR }
 
 private const val RESTART_THRESHOLD_MS = 3000
 
@@ -81,8 +83,6 @@ data class UiState(
     val errorMessage: String? = null,
     val playerState: PlayerState = PlayerState(),
     val sensitivity: Float = 1f,
-    val bassBoost: Float = 0.7f,
-    val density: Float = 0.6f,
     val hapticPreviewEnabled: Boolean = true,
     val bluetoothDeviceConnected: Boolean = false,
     val transientPlaying: Boolean = false,
@@ -97,6 +97,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val DEMO_ID = "demo"
         private const val DEMO_ARTIST = "Apple Music Haptics audio 2026 iOS 26"
         private const val TAG = "SoundToHaptics"
+        private const val FEEL_SETTLE_MS = 700L
     }
 
     private val _uiState = MutableStateFlow(UiState())
@@ -108,8 +109,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val librarySongs: StateFlow<List<HapticSong>> = _librarySongs.asStateFlow()
 
     private var mediaPlayer: MediaPlayer? = null
-    private var hapticOnlyPlayer: MediaPlayer? = null
-    private val timelinePlayer = com.sound.to.haptics.haptics.timeline.TimelinePlayer(application)
+    private val motor = com.sound.to.haptics.haptics.MotorPlayer(application)
+    private var resumeAt: Pair<String, Int>? = null
     private var progressJob: Job? = null
 
     private var currentOnsetEvents: List<OnsetEvent> = emptyList()
@@ -123,6 +124,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ?: File(getApplication<Application>().filesDir, "demo/Every End.ogg").takeIf { currentPlaybackSource == PlaybackSource.DEMO }
 
     fun livePositionMs(): Long = runCatching { mediaPlayer?.currentPosition?.toLong() }.getOrNull() ?: 0L
+
+    fun audioSessionId(): Int = runCatching { mediaPlayer?.audioSessionId ?: 0 }.getOrDefault(0)
     private var activeLibrarySong: HapticSong? = null
     private var pendingSourceName: String = "Haptic track"
     private var conversionJob: Job? = null
@@ -133,8 +136,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var activeOutputFile: File? = null
     private val audioManager = application.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val mainHandler = Handler(Looper.getMainLooper())
-
-    private var cachedBluetoothDevice: AudioDeviceInfo? = null
 
     private val bluetoothReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -153,9 +154,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun pausePlaybackForRouteLoss() {
-        if (mediaPlayer?.isPlaying != true && hapticOnlyPlayer?.isPlaying != true) return
+        if (mediaPlayer?.isPlaying != true) return
         try { mediaPlayer?.pause() } catch (_: Exception) {}
-        com.sound.to.haptics.haptics.HapticLegSync.pauseIfPlaying(hapticOnlyPlayer)
+        motor.resync()
         _uiState.update { it.copy(playerState = it.playerState.copy(isPlaying = false)) }
         progressJob?.cancel()
     }
@@ -173,21 +174,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             val failure = try {
-                val timeline = com.sound.to.haptics.haptics.timeline.PcLink.buildTimeline(context, song.file) { stage, p ->
-                    val next = when (stage) {
-                        null -> ConversionStage.DETECTING
-                        com.sound.to.haptics.haptics.timeline.PcLink.Stage.SENDING -> ConversionStage.SENDING_TO_PC
-                        com.sound.to.haptics.haptics.timeline.PcLink.Stage.RECEIVING -> ConversionStage.RECEIVING_FROM_PC
-                    }
-                    _uiState.update { it.copy(conversionStage = next, progress = p) }
+                val timeline = com.sound.to.haptics.haptics.timeline.TimelineStore.build(context, song.file) { p ->
+                    _uiState.update { it.copy(conversionStage = ConversionStage.DETECTING, progress = p) }
                 }
                 if (timeline != null) null else "Transient haptics couldn't be prepared for this song. Try again, or switch to Continuous."
-            } catch (e: com.sound.to.haptics.haptics.timeline.PcLink.Unavailable) {
-                _uiState.update { it.copy(conversionStage = ConversionStage.IDLE, progress = 0f) }
-                com.sound.to.haptics.haptics.timeline.PcPrompt.ask { playFromFile(song.filePath, song) }
-                return@launch
-            } catch (e: com.sound.to.haptics.haptics.timeline.PcLink.PcException) {
-                e.message
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -217,30 +207,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             AppSettings.state
-                .map { it.bassEmphasis }
+                .map { it.hapticEngine }
                 .distinctUntilChanged()
-                .collect { value -> _uiState.update { it.copy(bassBoost = value) } }
+                .collect { replayHere() }
         }
         viewModelScope.launch {
-            AppSettings.state
-                .map { it.hapticDensity }
-                .distinctUntilChanged()
-                .collect { value -> _uiState.update { it.copy(density = value) } }
-        }
-        viewModelScope.launch {
-            AppSettings.state
-                .map { it.hapticEngine to it.transientSource }
-                .distinctUntilChanged()
-                .collect {
-                    val player = mediaPlayer ?: return@collect
-                    if (currentPlaybackSource != PlaybackSource.FILE) return@collect
-                    val path = currentPlaybackPath ?: return@collect
-                    val position = player.currentPosition
-                    val wasPlaying = player.isPlaying
-                    playFromFile(path, activeLibrarySong)
-                    seekTo(position)
-                    if (!wasPlaying) stopPlayback()
-                }
+            AppSettings.state.map { MotorTrack.settingsKey(transient = true, it) }.distinctUntilChanged().drop(1).collectLatest {
+                delay(FEEL_SETTLE_MS)
+                mixJob?.join()
+                val song = activeLibrarySong?.takeIf { isTransientEngineActive() && mediaPlayer != null && !motor.active } ?: return@collectLatest
+                com.sound.to.haptics.haptics.timeline.TransientBake.bake(getApplication(), song.file)
+                if (activeLibrarySong !== song) return@collectLatest
+                if (mediaPlayer?.isPlaying == true) replayHere() else feelStale = true
+            }
         }
 
         val filter = IntentFilter().apply {
@@ -271,16 +250,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             btDevice = null
         }
 
-        cachedBluetoothDevice = btDevice
+        AppSettings.useHapticOffsetOf(btDevice?.productName?.toString())
         _uiState.update { it.copy(bluetoothDeviceConnected = hasBt) }
 
-        if (wasBt && !hasBt && mediaPlayer?.isPlaying == true) {
-            val file = currentHapticFile ?: return
-            val pos = mediaPlayer?.currentPosition ?: 0
-            viewModelScope.launch {
-                releasePlayersAndRestart(file, pos)
-            }
-        }
+        if (wasBt && !hasBt && splitPlayback) pausePlaybackForRouteLoss()
     }
 
     private fun findBuiltInSpeaker(): AudioDeviceInfo? {
@@ -362,7 +335,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 outputFile = File(context.cacheDir, "converted_${System.currentTimeMillis()}.ogg")
                 activeOutputFile = outputFile
-                performFFmpegConversion(inputFile, outputFile, _uiState.value, sourceName, generation)
+                performFFmpegConversion(inputFile, outputFile, sourceName, generation)
             } catch (e: CancellationException) {
                 inputFile?.delete()
                 outputFile?.delete()
@@ -411,7 +384,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun performFFmpegConversion(
         input: File,
         output: File,
-        s: UiState,
         sourceName: String = pendingSourceName,
         generation: Long,
     ) {
@@ -447,7 +419,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 throw IllegalStateException("Converted haptic OGG validation failed: ${validation.reason}")
                             }
 
-                            currentLayerAnalysis = analyzeLayersOrEmpty(input, s.bassBoost, s.density)
+                            currentLayerAnalysis = analyzeLayersOrEmpty(input)
                             currentOnsetEvents = currentLayerAnalysis?.events.orEmpty()
 
                             if (generation != conversionGeneration) {
@@ -625,6 +597,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _librarySongs.value = library.scan()
             }
             playFromFile(song.filePath, song)
+            if (AppSettings.state.value.automix) {
+                com.sound.to.haptics.haptics.automix.AutomixAnalysis.request(getApplication(), song.file, song.durationMs)
+                nextLibrarySong()?.let { com.sound.to.haptics.haptics.automix.AutomixAnalysis.request(getApplication(), it.file, it.durationMs) }
+            }
         }
     }
 
@@ -640,6 +616,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(conversionStage = ConversionStage.IDLE, errorMessage = null, playerState = PlayerState()) }
         }
         viewModelScope.launch(Dispatchers.IO) {
+            com.sound.to.haptics.haptics.automix.AutomixAnalysis.forget(song.file)
             library.delete(song)
             _librarySongs.value = library.scan()
         }
@@ -661,7 +638,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun analyzeLayersOrEmpty(sourceFile: File, bassEmphasis: Float, density: Float): LayeredHapticAnalysis? {
+    private suspend fun analyzeLayersOrEmpty(sourceFile: File): LayeredHapticAnalysis? {
         val context = getApplication<Application>().applicationContext
         val analysisPcm = File(context.cacheDir, "analysis_${System.currentTimeMillis()}.pcm")
         return try {
@@ -683,8 +660,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         analysisPcm,
                         sampleRate = 44100,
                         channelCount = 2,
-                        bassEmphasis = bassEmphasis,
-                        density = density,
                     )
                 }
             }
@@ -722,51 +697,79 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val song = activeLibrarySong
         val transient = song != null && isTransientEngineActive()
         val timeline = song?.takeIf { transient }?.let {
-            com.sound.to.haptics.haptics.timeline.TimelineStore.current(it.file, AppSettings.state.value.transientSource == com.sound.to.haptics.settings.TransientSource.PC)
+            com.sound.to.haptics.haptics.timeline.TimelineStore.current(it.file)
         }
         if (song != null && transient && timeline == null) {
             releaseAllPlayers()
             prepareTimelineThenPlay(song)
             return
         }
-        _uiState.update { it.copy(transientPlaying = transient) }
         refreshBluetoothState()
-        releaseAllPlayers()
+        val external = _uiState.value.bluetoothDeviceConnected && motor.available
         val baked = song?.takeIf { timeline != null }?.let { com.sound.to.haptics.haptics.timeline.TransientBake.current(it.file) }
-        if (song != null && timeline != null && baked == null && com.sound.to.haptics.haptics.timeline.TransientBake.canBake(song.file)) {
-            viewModelScope.launch { com.sound.to.haptics.haptics.timeline.TransientBake.bake(getApplication(), song.file, timeline) }
+        if (song != null && timeline != null && baked == null && song.file != bakeFailed && !external) {
+            releaseAllPlayers()
+            bakeThenPlay(path, song)
+            return
         }
+        _uiState.update { it.copy(transientPlaying = transient) }
+        releaseAllPlayers()
         val playPath = baked?.absolutePath ?: path
         try {
-            if (timeline != null && baked == null) startTimelinePlayback(path, timeline)
-            else if (_uiState.value.bluetoothDeviceConnected) startBluetoothSplitPlayback(playPath)
+            if (_uiState.value.bluetoothDeviceConnected || timeline != null && baked == null) startMotorPlayback(playPath, File(path), transient)
             else startStandardPlayback(playPath)
         } catch (e: Exception) {
             reportPlaybackError("This haptic track could not be played on the current audio route.", e)
         }
     }
 
-    private fun startTimelinePlayback(path: String, timeline: com.sound.to.haptics.haptics.timeline.HapticTimeline) {
-        val player = MediaPlayer().apply {
-            setAudioAttributes(buildNeutralAudioAttributes())
-            setDataSource(path)
-            setOnErrorListener { _, what, extra ->
-                reportPlaybackError("The saved track stopped playing (decoder error $what/$extra).")
-                true
+    private fun replayHere() {
+        val player = mediaPlayer ?: return
+        if (currentPlaybackSource != PlaybackSource.FILE) return
+        val path = currentPlaybackPath ?: return
+        val wasPlaying = player.isPlaying
+        replayFromHere(path, player)
+        if (!wasPlaying) stopPlayback()
+    }
+
+    private fun replayFromHere(path: String, player: MediaPlayer) {
+        resumeAt = path to runCatching { player.currentPosition }.getOrDefault(0)
+        playFromFile(path, activeLibrarySong)
+    }
+
+    private fun startWhereLeft(player: MediaPlayer) {
+        val at = resumeAt?.takeIf { it.first == currentPlaybackPath }?.second ?: 0
+        resumeAt = null
+        if (at > 0) runCatching { player.seekTo(at.toLong(), MediaPlayer.SEEK_CLOSEST) }
+        player.start()
+    }
+
+    private var bakeFailed: File? = null
+
+    private fun bakeThenPlay(path: String, song: HapticSong) {
+        transientJob?.cancel()
+        transientJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    conversionStage = ConversionStage.DETECTING,
+                    progress = 1f, selectedSourceName = if (song.id == DEMO_ID) song.artist else song.title, errorMessage = null,
+                )
             }
-            setOnCompletionListener { onPlaybackFinished() }
-            prepare()
-            start()
+            val baked = com.sound.to.haptics.haptics.timeline.TransientBake.bake(getApplication(), song.file)
+            bakeFailed = song.file.takeIf { baked == null }
+            _uiState.update { it.copy(conversionStage = ConversionStage.SUCCESS, progress = 1f) }
+            playFromFile(path, song)
         }
-        mediaPlayer = player
-        hapticOnlyPlayer = null
-        timelinePlayer.muted = !_uiState.value.hapticPreviewEnabled
-        timelinePlayer.start(timeline, com.sound.to.haptics.haptics.timeline.PlayerClock(player))
-        onPlaybackStarted()
     }
 
     private fun startStandardPlayback(path: String) {
-        mediaPlayer = MediaPlayer().apply {
+        val adopted = takeHandover(path)
+        mediaPlayer = adopted ?: standardPlayer(path).also(::startWhereLeft)
+        onPlaybackStarted()
+    }
+
+    private fun standardPlayer(path: String): MediaPlayer =
+        MediaPlayer().apply {
             setAudioAttributes(buildHapticAudioAttributes())
             setDataSource(path)
             findBuiltInSpeaker()?.let { speaker ->
@@ -777,96 +780,195 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 reportPlaybackError("The saved haptic OGG stopped playing (decoder error $what/$extra).")
                 true
             }
-            setOnCompletionListener {
-                com.sound.to.haptics.haptics.HapticLegSync.pauseIfPlaying(hapticOnlyPlayer)
-                onPlaybackFinished()
-            }
+            setOnCompletionListener { onPlaybackFinished() }
             prepare()
-            start()
         }
-        hapticOnlyPlayer = null
+
+    private var mixIncoming: Pair<String, MediaPlayer>? = null
+    private var mixHandover: Pair<String, MediaPlayer>? = null
+    private var mixJob: Job? = null
+    private var mixNext: HapticSong? = null
+
+    private var mixRun: com.sound.to.haptics.haptics.automix.AutomixEngine.Run? = null
+    private var mixEase: com.sound.to.haptics.haptics.automix.MixPlan? = null
+    private var mixEaseJob: Job? = null
+    private var mixPlanCache: Triple<String, Long, com.sound.to.haptics.haptics.automix.MixPlan?>? = null
+
+    private fun takeHandover(path: String): MediaPlayer? {
+        val held = mixHandover?.takeIf { it.first == path }?.second
+        mixHandover = null
+        val ease = mixEase
+        mixEase = null
+        if (held != null && ease != null) {
+            mixEaseJob?.cancel()
+            mixEaseJob = viewModelScope.launch {
+                com.sound.to.haptics.haptics.automix.AutomixEngine.ease(held, ease.rate, ease.easeBeatMs) { mediaPlayer === held }
+            }
+        }
+        return held
+    }
+
+    private fun nextLibrarySong(): HapticSong? {
+        if (currentPlaybackSource != PlaybackSource.FILE) return null
+        val songs = _librarySongs.value
+        val target = queueTarget(songs.map { it.id }, activeLibrarySong?.id ?: return null, 1) ?: return null
+        return songs.getOrNull(target)?.takeIf { it.id != activeLibrarySong?.id }
+    }
+
+    private fun maybeStartMix(player: MediaPlayer) {
+        if (mixJob != null || player !== mediaPlayer) return
+        val duration = runCatching { player.duration.toLong() }.getOrDefault(0L)
+        val position = runCatching { player.currentPosition.toLong() }.getOrDefault(0L)
+        val current = activeLibrarySong ?: return
+        val next = nextLibrarySong() ?: return com.sound.to.haptics.haptics.automix.MixOverview.clear()
+        if (!next.file.exists() || next.processingVersion != HapticProcessing.VERSION || !HapticLayout.isContinuousCurrent(next.file)) return com.sound.to.haptics.haptics.automix.MixOverview.clear()
+        val bluetooth = _uiState.value.bluetoothDeviceConnected
+        val key = "${current.id}>${next.id}>$bluetooth"
+        val cached = mixPlanCache
+        val plan = if (cached != null && cached.first == key && kotlin.math.abs(cached.second - position) < 1_000L) {
+            cached.third
+        } else {
+            com.sound.to.haptics.haptics.automix.AutomixAnalysis.request(getApplication(), current.file, current.durationMs)
+            com.sound.to.haptics.haptics.automix.AutomixAnalysis.request(getApplication(), next.file, next.durationMs)
+            com.sound.to.haptics.haptics.automix.AutomixEngine.plan(
+                current = com.sound.to.haptics.haptics.automix.AutomixAnalysis.analysisFor(current.file),
+                next = com.sound.to.haptics.haptics.automix.AutomixAnalysis.analysisFor(next.file),
+                currentTrack = com.sound.to.haptics.haptics.automix.TransitionTrackInfo(current.id, duration, current.title, current.artist),
+                nextTrack = com.sound.to.haptics.haptics.automix.TransitionTrackInfo(next.id, next.durationMs, next.title, next.artist),
+                positionMs = position,
+                durationMs = duration,
+                allowTempo = !bluetooth,
+                fallbackBeatMs = com.sound.to.haptics.haptics.AutoMix.beatMs(
+                    com.sound.to.haptics.haptics.timeline.TimelineStore.current(current.file),
+                ),
+            ).also {
+                mixPlanCache = Triple(key, position, it)
+                val unbaked = isTransientEngineActive() && com.sound.to.haptics.haptics.timeline.TransientBake.current(next.file) == null
+                if (unbaked) com.sound.to.haptics.haptics.automix.MixOverview.clear()
+                else com.sound.to.haptics.haptics.automix.MixOverview.publish(overviewTrack(current, duration), overviewTrack(next, next.durationMs), it)
+            }
+        } ?: return
+        if (!com.sound.to.haptics.haptics.automix.AutomixEngine.shouldArm(plan, position)) return
+        val transient = isTransientEngineActive()
+        val timeline = if (transient) com.sound.to.haptics.haptics.timeline.TimelineStore.current(next.file) else null
+        if (transient && timeline == null) return
+        val baked = timeline?.let { com.sound.to.haptics.haptics.timeline.TransientBake.current(next.file) }
+        if (timeline != null && baked == null) return
+        val path = baked?.absolutePath ?: next.filePath
+        val inc = runCatching { if (bluetooth) bluetoothPlayer(path) else standardPlayer(path) }
+            .onFailure { Log.w(TAG, "automix could not open ${next.title}", it) }.getOrNull() ?: return
+        runCatching { inc.setVolume(0f, 0f) }
+        mixIncoming = path to inc
+        mixNext = next
+        mixPlanCache = null
+        player.setOnCompletionListener { finishMix() }
+        val run = com.sound.to.haptics.haptics.automix.AutomixEngine.Run(player, inc, plan) { gain ->
+            runCatching { player.setVolume(gain, gain) }
+        }
+        mixRun = run
+        val cover = next.coverFile.takeIf { it.exists() }
+        mixJob = viewModelScope.launch {
+            run.run { progress, playing ->
+                if (progress > 0.5f && motor.isFollowing(player)) motor.follow(inc, next.file, transient)
+                com.sound.to.haptics.haptics.AutoMix.state.value = com.sound.to.haptics.haptics.AutoMix.Blend(
+                    next.title,
+                    next.artist,
+                    cover,
+                    progress,
+                    plan.beatMs,
+                    playing,
+                    smart = plan.smart,
+                    style = plan.style,
+                    outgoingBpm = plan.outgoingBpm,
+                    incomingBpm = plan.incomingBpm,
+                    outgoingKey = plan.outgoingKey,
+                    incomingKey = plan.incomingKey,
+                )
+            }
+            finishMix()
+        }
+    }
+
+    private fun overviewTrack(song: HapticSong, durationMs: Long) = com.sound.to.haptics.haptics.automix.MixTrack(
+        song.file, song.title, song.artist, song.coverFile.takeIf { it.exists() }, durationMs,
+        com.sound.to.haptics.haptics.automix.AutomixAnalysis.analysisFor(song.file),
+        com.sound.to.haptics.haptics.automix.AutomixAnalysis.pending(song.file),
+    )
+
+    private fun finishMix() {
+        val inc = mixIncoming ?: return
+        val next = mixNext ?: return
+        val run = mixRun
+        mixIncoming = null
+        mixNext = null
+        mixRun = null
+        val job = mixJob
+        mixJob = null
+        com.sound.to.haptics.haptics.AutoMix.state.value = null
+        run?.release()
+        if (run?.started != true) {
+            job?.cancel()
+            runCatching { inc.second.release() }
+            mediaPlayer?.setOnCompletionListener { onPlaybackFinished() }
+            onPlaybackFinished()
+            return
+        }
+        mixEase = run.plan.takeIf { it.rate != 1.0 }
+        mixHandover = inc
+        playLibrarySong(next)
+        job?.cancel()
+    }
+
+    private fun cancelMix() {
+        val job = mixJob
+        mixJob = null
+        job?.cancel()
+        mixRun?.release()
+        mixRun = null
+        mixIncoming?.second?.let { runCatching { it.release() } }
+        mixIncoming = null
+        mixNext = null
+        com.sound.to.haptics.haptics.AutoMix.state.value = null
+        mediaPlayer?.let { p ->
+            p.setOnCompletionListener { onPlaybackFinished() }
+            runCatching { p.setVolume(1f, 1f) }
+            activeLibrarySong?.takeIf { motor.active }?.let { motor.follow(p, it.file, isTransientEngineActive()) }
+        }
+    }
+
+    private var splitPlayback = false
+    private var feelStale = false
+
+    private fun routeStale(): Boolean =
+        currentPlaybackSource == PlaybackSource.FILE && (feelStale || splitPlayback != _uiState.value.bluetoothDeviceConnected)
+
+    private fun onBluetoothSettled() {
+        refreshBluetoothState()
+        val player = mediaPlayer ?: return
+        if (routeStale() && runCatching { player.isPlaying }.getOrDefault(false)) replayFromHere(currentPlaybackPath ?: return, player)
+    }
+
+    private fun startMotorPlayback(path: String, song: File, transient: Boolean) {
+        val adopted = takeHandover(path)
+        val player = adopted ?: bluetoothPlayer(path).also(::startWhereLeft)
+        mediaPlayer = player
+        splitPlayback = _uiState.value.bluetoothDeviceConnected
+        motor.muted = !_uiState.value.hapticPreviewEnabled
+        motor.follow(player, song, transient)
         onPlaybackStarted()
     }
 
-    private fun startBluetoothSplitPlayback(path: String) {
-        val btDevice = cachedBluetoothDevice
-        val speaker = findBuiltInSpeaker()
-
-        Log.d(
-            TAG,
-            "BT split playback: btDevice=${btDevice?.type} speaker=${speaker?.type} " +
-                "(null here means routing will fall back to default and haptics likely won't be heard)"
-        )
-
-        mediaPlayer = MediaPlayer().apply {
-            setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .apply {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            setHapticChannelsMuted(true)
-                        }
-                    }
-                    .build()
-            )
+    private fun bluetoothPlayer(path: String): MediaPlayer =
+        MediaPlayer().apply {
+            setAudioAttributes(buildNeutralAudioAttributes())
             setDataSource(path)
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && btDevice != null) {
-                val routed = setPreferredDevice(btDevice)
-                Log.d(TAG, "Stereo player setPreferredDevice(bt) succeeded=$routed")
-            }
-            prepare()
-
             setOnErrorListener { _, what, extra ->
                 reportPlaybackError("The saved haptic OGG could not play on the Bluetooth route (decoder error $what/$extra).")
                 true
             }
-            setOnCompletionListener {
-                com.sound.to.haptics.haptics.HapticLegSync.pauseIfPlaying(hapticOnlyPlayer)
-                onPlaybackFinished()
-            }
+            setOnCompletionListener { onPlaybackFinished() }
+            prepare()
         }
-
-        hapticOnlyPlayer = null
-        val main = mediaPlayer
-        main?.setVolume(0f, 0f)
-        main?.start()
-        val mutedSince = android.os.SystemClock.elapsedRealtime()
-        viewModelScope.launch {
-            val hapticOnly = kotlinx.coroutines.withTimeoutOrNull(15_000L) { HapticLayout.makeHapticOnly(getApplication(), File(path)) }
-            if (mediaPlayer !== main || main == null) return@launch
-            runCatching { main.seekTo((main.currentPosition - (android.os.SystemClock.elapsedRealtime() - mutedSince)).toInt().coerceAtLeast(0)) }
-            runCatching { main.setVolume(1f, 1f) }
-            if (hapticOnly == null || hapticOnlyPlayer != null) return@launch
-            val leg = runCatching {
-                MediaPlayer().apply {
-                    setAudioAttributes(buildHapticAudioAttributes())
-                    setDataSource(hapticOnly.absolutePath)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && speaker != null) setPreferredDevice(speaker)
-                    setOnErrorListener { _, what, extra ->
-                        Log.e(TAG, "haptic leg failed (decoder error $what/$extra)")
-                        true
-                    }
-                    prepare()
-                }
-            }.onFailure { Log.w(TAG, "haptic leg failed to prepare", it) }.getOrNull() ?: return@launch
-            hapticOnlyPlayer = leg
-            com.sound.to.haptics.haptics.HapticLegSync.startAligned(main, leg)
-            com.sound.to.haptics.haptics.HapticLegSync.follow(main, leg) { mediaPlayer === main && hapticOnlyPlayer === leg }
-        }
-        onPlaybackStarted()
-    }
-
-    private fun releasePlayersAndRestart(path: String, position: Int) {
-        releaseAllPlayers()
-        try {
-            startStandardPlayback(path)
-            mediaPlayer?.seekTo(position)
-        } catch (e: Exception) {
-            reportPlaybackError("This haptic track could not be restarted after the audio route changed.", e)
-        }
-    }
 
     fun playDemo() {
         if (AppSettings.state.value.hapticEngine == HapticEngine.TRANSIENT) {
@@ -934,16 +1036,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 reportPlaybackError("The demo haptic OGG could not play (decoder error $what/$extra).")
                 true
             }
-            setOnCompletionListener {
-                com.sound.to.haptics.haptics.HapticLegSync.pauseIfPlaying(hapticOnlyPlayer)
-                onPlaybackFinished()
-            }
+            setOnCompletionListener { onPlaybackFinished() }
 
             prepare()
             if (position > 0) seekTo(position.coerceAtMost(duration))
             if (autoStart) start()
         }
-        hapticOnlyPlayer = null
         onPlaybackStarted(isDemo = true, isPlaying = autoStart)
     }
 
@@ -974,6 +1072,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun onPlaybackStarted(isDemo: Boolean = false, isPlaying: Boolean = true) {
         val p = mediaPlayer ?: return
+        pausedByUser = !isPlaying
+        com.sound.to.haptics.settings.SessionEffects.attach(p.audioSessionId, withSpatial = true)
         _uiState.update {
             it.copy(playerState = it.playerState.copy(
                 isPlaying = isPlaying,
@@ -993,43 +1093,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val p = mediaPlayer
                 if (p != null && p.isPlaying) {
                     _uiState.update { it.copy(playerState = it.playerState.copy(currentPosition = p.currentPosition)) }
+                    if (AppSettings.state.value.automix) maybeStartMix(p) else com.sound.to.haptics.haptics.automix.MixOverview.clear()
                 }
                 delay(100)
             }
         }
     }
 
+    private var pausedByUser = false
+
+    private val stopOutputWatch = com.sound.to.haptics.settings.OutputDevices.watch(
+        application,
+        onBluetoothConnected = {
+            val p = mediaPlayer
+            if (p != null && !pausedByUser && !runCatching { p.isPlaying }.getOrDefault(true)) togglePlayPause()
+        },
+        onUsbChanged = {},
+        onBluetoothSettled = ::onBluetoothSettled,
+    )
+
     fun stopPlayback() {
+        pausedByUser = true
         mediaPlayer?.takeIf { it.isPlaying }?.pause()
-        hapticOnlyPlayer?.takeIf { it.isPlaying }?.pause()
+        motor.resync()
         _uiState.update { it.copy(playerState = it.playerState.copy(isPlaying = false)) }
     }
 
     fun togglePlayPause() {
         val p = mediaPlayer ?: return
+        pausedByUser = p.isPlaying
+        if (!p.isPlaying && routeStale()) return replayFromHere(currentPlaybackPath ?: return, p)
         if (p.isPlaying) {
             p.pause()
-            com.sound.to.haptics.haptics.HapticLegSync.pauseIfPlaying(hapticOnlyPlayer)
+            mixRun?.pause()
+            motor.resync()
             _uiState.update { it.copy(playerState = it.playerState.copy(isPlaying = false)) }
         } else {
             p.start()
-            hapticOnlyPlayer?.let { if (!it.isPlaying) it.start() }
+            mixRun?.resume()
+            motor.resync()
             _uiState.update { it.copy(playerState = it.playerState.copy(isPlaying = true)) }
             startProgressTracker()
         }
     }
 
     fun seekTo(pos: Int) {
+        if (mixJob != null) cancelMix()
         mediaPlayer?.seekTo(pos)
-        val main = mediaPlayer
-        hapticOnlyPlayer?.let { leg ->
-            if (main != null) viewModelScope.launch {
-                kotlinx.coroutines.withTimeoutOrNull(1_500L) {
-                    while (kotlin.math.abs(runCatching { main.currentPosition }.getOrDefault(pos) - pos) > 300) delay(20)
-                }
-                com.sound.to.haptics.haptics.HapticLegSync.startAligned(main, leg)
-            }
-        }
+        motor.resync()
         _uiState.update { it.copy(playerState = it.playerState.copy(currentPosition = pos)) }
     }
 
@@ -1052,6 +1163,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun reportPlaybackError(message: String, error: Exception? = null) {
         if (error == null) Log.e(TAG, message) else Log.e(TAG, message, error)
+        mixHandover?.second?.let { runCatching { it.release() } }
+        mixHandover = null
         releaseAllPlayers()
         _uiState.update {
             it.copy(
@@ -1066,6 +1179,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         progressJob?.cancel()
         progressJob = null
         _uiState.update { it.copy(playerState = it.playerState.copy(isPlaying = false, currentPosition = 0)) }
+        if (AppSettings.state.value.automix) nextLibrarySong()?.let { playLibrarySong(it) }
     }
 
     fun resetToIdle() {
@@ -1091,19 +1205,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         AppSettings.setHapticStrength(v)
         _uiState.update { it.copy(sensitivity = v.coerceIn(0f, 1f)) }
     }
-    fun updateBassBoost(v: Float) {
-        AppSettings.setBassEmphasis(v)
-        _uiState.update { it.copy(bassBoost = v.coerceIn(0f, 1f)) }
-    }
-    fun updateDensity(v: Float) {
-        AppSettings.setHapticDensity(v)
-        _uiState.update { it.copy(density = v.coerceIn(0f, 1f)) }
-    }
 
     fun toggleHapticPreview(enabled: Boolean) {
         _uiState.update { it.copy(hapticPreviewEnabled = enabled) }
-        timelinePlayer.muted = !enabled
-        if (_uiState.value.transientPlaying) return
+        motor.muted = !enabled
+        if (motor.active) return
         val player = mediaPlayer ?: return
         val pos = player.currentPosition
         val wasPlaying = player.isPlaying
@@ -1129,20 +1235,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun releaseAllPlayers() {
-        timelinePlayer.stop()
+        splitPlayback = false
+        feelStale = false
+        mixJob?.cancel()
+        mixJob = null
+        mixRun?.release()
+        mixRun = null
+        mixEaseJob?.cancel()
+        mixEaseJob = null
+        mixIncoming?.second?.let { runCatching { it.release() } }
+        mixIncoming = null
+        com.sound.to.haptics.haptics.AutoMix.state.value = null
+        com.sound.to.haptics.haptics.automix.MixOverview.clear()
+        if (mixHandover == null || !motor.isFollowing(mixHandover?.second)) motor.stop()
         progressJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         try { mediaPlayer?.release() } catch (_: Exception) {}
         mediaPlayer = null
-        try { hapticOnlyPlayer?.release() } catch (_: Exception) {}
-        hapticOnlyPlayer = null
     }
 
     private val hapticGuardJob = viewModelScope.launch { com.sound.to.haptics.haptics.HapticGuard.rekicks.collect { rekickHaptics() } }
 
     private fun rekickHaptics() {
-        if (_uiState.value.transientPlaying) return
-        val carrier = hapticOnlyPlayer ?: mediaPlayer ?: return
+        if (motor.active) return motor.renew()
+        if (splitPlayback) return
+        val carrier = mediaPlayer ?: return
         if (!runCatching { carrier.isPlaying }.getOrDefault(false)) return
         runCatching {
             carrier.pause()
@@ -1152,6 +1269,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        stopOutputWatch()
         hapticGuardJob.cancel()
         cancelActiveConversion()
         try { getApplication<Application>().unregisterReceiver(bluetoothReceiver) } catch (_: Exception) {}

@@ -2,6 +2,7 @@ package com.sound.to.haptics.bitchord.data.sources
 
 import com.sound.to.haptics.bitchord.data.TrackLog
 import com.sound.to.haptics.bitchord.data.model.Song
+import com.sound.to.haptics.bitchord.data.proxy.ProxyRouter
 import com.sound.to.haptics.bitchord.data.sources.addon.AddonClient
 import com.sound.to.haptics.bitchord.data.sources.addon.AddonException
 import com.sound.to.haptics.bitchord.data.sources.addon.AddonManifest
@@ -99,7 +100,8 @@ class AddonSource(
                 return@withContext emptyList()
             }
             tracks.asSequence()
-                .filter { it.id.isNotBlank() && it.title.isNotBlank() && !it.isDolbyAtmos }
+                .filter { it.id.isNotBlank() && it.title.isNotBlank() && !it.isImmersiveOnly }
+                .sortedBy { it.isDolbyAtmos }
                 .take(limit)
                 .map { track ->
                     rows[track.id] = track
@@ -146,6 +148,9 @@ class AddonSource(
             openable(url, answer, trackId, tier)
         }
 
+    private val AddonTrack.isImmersiveOnly: Boolean
+        get() = isDolbyAtmos && ModuleSource.qualityTier("$audioQuality $format") != ModuleSource.LOSSLESS
+
     private fun fromRow(trackId: String, tier: String): SourceStream? {
         val row = rows[trackId] ?: return null
         val url = row.streamURL?.ifBlank { null } ?: return null
@@ -170,6 +175,8 @@ class AddonSource(
         }
 
         answer.transport?.let { StreamContainer.declare(url, it) }
+
+        ProxyRouter.rememberStreamHost(config.id, url)
 
         return SourceStream(
             url = url,

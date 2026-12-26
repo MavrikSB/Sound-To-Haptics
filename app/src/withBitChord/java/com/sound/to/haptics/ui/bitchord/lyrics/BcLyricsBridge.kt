@@ -8,7 +8,14 @@ import com.sound.to.haptics.bitchord.data.lyrics.bc.LyricLine
 import com.sound.to.haptics.bitchord.data.lyrics.bc.withBackgroundVocals
 
 internal fun bcLines(lines: List<com.sound.to.haptics.bitchord.data.lyrics.LyricLine>, synced: Boolean): List<LyricLine> =
-    lines.map { it.timed ?: LyricLine(if (synced) it.timeMs else 0L, it.text) }.let { if (synced) it.withBackgroundVocals() else it }
+    lines.map { it.timed ?: LyricLine(if (synced) it.timeMs else 0L, it.text) }
+        .map { if (it.text.isMusicMark()) it.copy(text = "", words = emptyList()) else it }
+        .let { if (synced) it.withBackgroundVocals() else it }
+
+internal fun String.isMusicMark(): Boolean = isNotEmpty() && all { it in "♩♪♫♬" || it.isWhitespace() }
+
+internal fun LyricLine.sungAlongside(text: String): LyricLine =
+    if (!isWordSynced) LyricLine(timeMs, text) else LyricLine(timeMs, text, sungUntilMs = words.last().endMs, timingSource = this)
 
 @Composable
 internal fun BcLyricsPanel(
@@ -28,7 +35,7 @@ internal fun BcLyricsPanel(
 ) {
     val playhead = remember(playback) { LyricPlayhead(playback, mutableIntStateOf(0)) }
     val sub = remember(lines, subLines) {
-        subLines?.let { texts -> lines.mapIndexed { i, line -> LyricLine(line.timeMs, texts.getOrElse(i) { "" }) } }
+        subLines?.let { texts -> lines.mapIndexed { i, line -> line.sungAlongside(texts.getOrElse(i) { "" }) } }
     }
     LyricsPanel(
         lines = lines,

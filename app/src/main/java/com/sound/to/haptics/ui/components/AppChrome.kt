@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 
 object AppChrome {
     var playerExpanded by mutableStateOf(false)
+    var navInline by mutableStateOf(false)
 }
 
 val LocalBottomChromeInset = compositionLocalOf<Dp> { 0.dp }

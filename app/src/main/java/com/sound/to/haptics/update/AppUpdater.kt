@@ -56,7 +56,7 @@ sealed interface UpdateDownload {
 data class AppRelease(val tag: String, val title: String, val apkUrl: String, val notes: String = "")
 
 object AppUpdater {
-    private const val LATEST = "https://api.github.com/repos/RNDMBG/Sound-To-Haptics/releases/latest"
+    private const val LATEST = "https://api.github.com/repos/MavrikSB/Sound-To-Haptics/releases/latest"
     val offer = MutableStateFlow<AppRelease?>(null)
     val download = MutableStateFlow<UpdateDownload>(UpdateDownload.Idle)
     private var checkedThisLaunch = false

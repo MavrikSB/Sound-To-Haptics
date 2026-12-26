@@ -1261,6 +1261,7 @@ internal fun LyricsPanel(
     onTogglePick: (Int) -> Unit = {},
 
     centerFocus: Boolean = false,
+    focusTop: Dp? = null,
     modifier: Modifier = Modifier,
 ) {
     val panelPlaying = isPlaying && active
@@ -1458,7 +1459,7 @@ internal fun LyricsPanel(
             top = if (centered) {
                 with(LocalDensity.current) { viewportHeight.toDp() } * 0.5f
             } else {
-                40.dp - GLOW_ROOM
+                (focusTop ?: 40.dp) - GLOW_ROOM
             },
             bottom = with(LocalDensity.current) { viewportHeight.toDp() } * 0.8f,
             start = PLAYER_GUTTER - GLOW_ROOM,
@@ -1745,7 +1746,6 @@ internal fun LyricsPanel(
                         isActive = isActive,
                         sung = sung,
                         synced = isSynced,
-                        browsing = browsing,
                         picking = picking,
                         glowAlpha = glow,
                         room = GLOW_ROOM,
@@ -1762,7 +1762,6 @@ internal fun LyricsPanel(
                             isActive = isActive,
                             sung = sung,
                             synced = isSynced,
-                            browsing = browsing,
                             glowAlpha = 0f,
                             room = 0.dp,
                             alignEnd = alignEnd,
@@ -1797,7 +1796,6 @@ internal fun LyricsPanel(
                                 isActive = isActive,
                                 sung = sung,
                                 synced = isSynced,
-                                browsing = browsing,
 
                                 glowAlpha = 0f,
                                 room = 0.dp,
@@ -1823,7 +1821,6 @@ internal fun LyricsPanel(
                                         isActive = isActive,
                                         sung = sung,
                                         synced = isSynced,
-                                        browsing = browsing,
                                         glowAlpha = 0f,
                                         room = 0.dp,
                                         alignEnd = alignEnd,
@@ -1856,7 +1853,6 @@ private fun PanelVoice(
     sung: Boolean,
 
     synced: Boolean,
-    browsing: Boolean,
     picking: Boolean = false,
     glowAlpha: Float,
     room: Dp,
@@ -1875,28 +1871,7 @@ private fun PanelVoice(
         val vazirmatn = androidx.compose.ui.text.font.Font(com.sound.to.haptics.R.font.vazirmatn_regular)
         remember(style, vazirmatn) { style.copy(fontFamily = FontFamily(vazirmatn)) }
     } else style
-    if (line.isWordSynced && !browsing) {
-
-        val tail by animateFloatAsState(
-            targetValue = if (sung) 1f else UNSUNG_ALPHA,
-            label = "lyricTail",
-        )
-        SweptLyricLine(
-            line = line,
-            clock = clock,
-            style = lyricStyle,
-            dimAlpha = tail,
-            modifier = modifier,
-            glowAlpha = glowAlpha,
-            glowRoom = room,
-            feather = isActive,
-            rise = rise,
-            alignEnd = alignEnd,
-            laneLocked = laneLocked,
-            translationProgress = translationProgress,
-            color = Color.White,
-        )
-    } else if (line.isWordSynced) {
+    if (line.isWordSynced || line.timingSource != null) {
 
         val tail by animateFloatAsState(
             targetValue = if (sung) 1f else UNSUNG_ALPHA,
