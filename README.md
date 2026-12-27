@@ -11,8 +11,8 @@
 # Sound-To-Haptics
 
 <p>
-  <img alt="GitHub Downloads" src="https://img.shields.io/github/downloads/MavrikSB/Sound-To-Haptics/total?style=for-the-badge&cacheSeconds=3600" />
-  <img alt="GitHub Stars" src="https://img.shields.io/github/stars/MavrikSB/Sound-To-Haptics?style=for-the-badge&cacheSeconds=3600" />
+  <img alt="GitHub Downloads" src="https://img.shields.io/github/downloads/MavrikSB/Sound-To-Haptics/total?color=brightgreen&style=for-the-badge" />
+  <img alt="GitHub Stars" src="https://img.shields.io/github/stars/MavrikSB/Sound-To-Haptics?style=for-the-badge" />
   <img alt="GitHub Forks" src="https://img.shields.io/github/forks/MavrikSB/Sound-To-Haptics?style=for-the-badge" />
   <img alt="Android" src="https://img.shields.io/badge/Platform-Android-green?style=for-the-badge" />
   <img alt="Min SDK" src="https://img.shields.io/badge/Android%20SDK-28%2B-blue?style=for-the-badge" />
