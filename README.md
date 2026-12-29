@@ -15,8 +15,6 @@
   <img alt="GitHub Stars" src="https://img.shields.io/github/stars/MavrikSB/Sound-To-Haptics?style=for-the-badge" />
   <img alt="GitHub Forks" src="https://img.shields.io/github/forks/MavrikSB/Sound-To-Haptics?style=for-the-badge" />
   <img alt="Android" src="https://img.shields.io/badge/Platform-Android-green?style=for-the-badge" />
-  <img alt="Min SDK" src="https://img.shields.io/badge/Android%20SDK-28%2B-blue?style=for-the-badge" />
-</p>
 
 <p><b>Sound-To-Haptics is an Android application that converts any audio into haptic feedback by generating Android-compatible haptic audio files.</b></p>
 
